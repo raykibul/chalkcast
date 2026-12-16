@@ -162,6 +162,8 @@ public final class CanvasLayerView: NSView {
     private func updateTextEditor(_ session: TextEditingSession?) {
         if let textEditor, textEditor.figureID == session?.figure.id, let session {
             if session.figure.style != textEditor.style { textEditor.show(session) }
+            // A click just beside the text went to the canvas, but it edits the same text again.
+            if let window, window.firstResponder === self { window.makeFirstResponder(textEditor) }
             return
         }
         if let old = textEditor {

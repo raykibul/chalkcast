@@ -22,6 +22,8 @@ public final class MetalCanvasRenderer: CanvasRenderer {
     private var targets: Targets?
     private var committedKey: CommittedKey?
     private var meshes: [Figure.ID: CachedFigure] = [:]
+    /// For tests.
+    var cachedFigureCount: Int { meshes.count }
 
     public init(device: any MTLDevice) throws {
         guard let queue = device.makeCommandQueue() else { throw SetupError.deviceUnavailable }
@@ -120,8 +122,9 @@ public final class MetalCanvasRenderer: CanvasRenderer {
             pass.end()
             committedKey = key
             committedRedrawCount += 1
-            dropUnusedMeshes(scene)
         }
+        // On every frame, because fade pen strokes come and go without a committed redraw. Usually only a count.
+        dropUnusedMeshes(scene)
 
         guard var pass = makePass(targets, into: output, commands, viewport: viewport) else { return false }
         pass.draw(.image(targets.committed, origin: .zero))

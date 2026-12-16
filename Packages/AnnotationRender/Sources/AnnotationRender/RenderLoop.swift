@@ -104,7 +104,8 @@ final class RenderLoop: NSObject, @unchecked Sendable {
             defer { box.isNew = false }
             return (box.frame, box.isNew)
         }
-        guard let frame else { return false }
+        // Nothing can be drawn at zero size. A resize submits a new frame.
+        guard let frame, !frame.viewport.isEmpty else { return false }
         let isAnimating = frame.scene.live.isAnimating(at: time)
         // One more frame after the end removes the last faint remains.
         guard isNew || isAnimating || wasAnimating else { return false }

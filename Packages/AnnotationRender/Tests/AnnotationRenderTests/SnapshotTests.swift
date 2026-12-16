@@ -149,6 +149,22 @@ import Testing
         }
     }
 
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil))
+    func meshesOfFadedStrokesAreFreed() throws {
+        let renderer = try MetalCanvasRenderer(device: try #require(MTLCreateSystemDefaultDevice()))
+        let controller = ToolController(document: CanvasDocument())
+        controller.tool = .fadePen
+        controller.fadePenLifetime = 1
+        for stroke in 0..<200 {
+            let time = Double(stroke) * 2
+            controller.pointerDown(PointerInput(location: point(5, 5), timestamp: time))
+            controller.pointerUp(PointerInput(location: point(30, 30), timestamp: time))
+            _ = renderer.drawOffscreen(CanvasScene(controller: controller), viewport: Self.viewport, at: time)
+        }
+        #expect(renderer.committedRedrawCount == 1)
+        #expect(renderer.cachedFigureCount <= 65)
+    }
+
     @Test func hiddenFiguresAreNotDrawn() throws {
         let figure = makeFigure(.stroke, [point(0, 20), point(40, 20)], width: 10)
         for renderer in Self.renderers {

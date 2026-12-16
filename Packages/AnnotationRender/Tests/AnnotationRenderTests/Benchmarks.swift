@@ -58,7 +58,12 @@ struct Benchmarks {
         var scene = CanvasScene(figures: lesson)
         func draw() -> TimeInterval? { renderer.drawOffscreen(scene, viewport: viewport, at: 0)?.gpuTime }
 
-        measure("committed redraw, 500 figures, first time (builds meshes)", runs: 1) { draw() }
+        measure("committed redraw, 500 figures, first time (builds meshes)", runs: 15) {
+            // New identities, so that no mesh can be reused.
+            scene.figures = lesson
+            scene.revision += 1
+            return draw()
+        }
         measure("committed redraw, 500 figures") {
             scene.revision += 1
             return draw()

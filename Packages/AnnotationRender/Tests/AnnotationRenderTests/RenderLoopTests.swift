@@ -52,6 +52,17 @@ private final class RecordingRenderer: CanvasRenderer {
         #expect(renderer.times == [10, 10.5, 11.1])
     }
 
+    @Test func emptyViewsDoNotKeepTheDisplayLinkRunning() {
+        let loop = RenderLoop(renderer: renderer, layer: CALayer()) {}
+        renderer.isReady = false
+        loop.submit(.init(scene: CanvasScene(figures: []), viewport: CanvasViewport(size: .zero, scale: 2)))
+        #expect(!loop.step(at: 1))
+        renderer.isReady = true
+        loop.submit(.init(scene: CanvasScene(figures: []), viewport: viewport))
+        #expect(loop.step(at: 2))
+        #expect(renderer.times == [2])
+    }
+
     @Test func triesAgainWhenTheLayerIsNotReady() {
         let loop = RenderLoop(renderer: renderer, layer: CALayer()) {}
         loop.submit(.init(scene: CanvasScene(figures: []), viewport: viewport))

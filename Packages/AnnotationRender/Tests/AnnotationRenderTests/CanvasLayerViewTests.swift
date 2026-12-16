@@ -136,6 +136,22 @@ import Testing
         #expect(window.firstResponder === view)
     }
 
+    @Test func clickingJustOutsideTheEditorKeepsTheFocus() throws {
+        let editor = try startTyping()
+        let anywhere = NSRange(location: NSNotFound, length: 0)
+        editor.insertText("Hello", replacementRange: anywhere)
+        // Close enough to hit the text again, but outside the editor.
+        let beside = point(editor.frame.minX - 3, editor.frame.midY)
+        view.mouseDown(with: try mouse(.leftMouseDown, beside))
+        view.mouseUp(with: try mouse(.leftMouseUp, beside))
+        #expect(view.textEditor === editor)
+        #expect(window.firstResponder === editor)
+        editor.insertText("!", replacementRange: anywhere)
+        controller.commitText()
+        #expect(document.canvas.figures.map(\.text) == ["Hello!"])
+        #expect(controller.tool == .text)
+    }
+
     @Test func inputMethodTextIsComposedAndKept() throws {
         let editor = try startTyping()
         let anywhere = NSRange(location: NSNotFound, length: 0)
