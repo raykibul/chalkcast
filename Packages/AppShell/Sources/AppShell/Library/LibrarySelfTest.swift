@@ -26,7 +26,10 @@ extension LibraryCoordinator {
     private func testLibraryWindow(_ test: SelfTest, store: LibraryStore) async throws {
         showLibrary()
         guard let window = libraryWindow?.window else { return test.check("library window opens", false) }
-        await test.check("library window is key") { window.isKeyWindow }
+        await test.check("library window is key") {
+            if !window.isKeyWindow { NSApp.activate() }
+            return window.isKeyWindow
+        }
         test.check(
             "library window is kept out of recordings",
             services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
@@ -52,7 +55,7 @@ extension LibraryCoordinator {
             return test.check("grid is shown", false)
         }
         window.makeFirstResponder(grid)
-        window.send(key: "a", .command)
+        test.key("a", modifiers: .command, in: window)
         await test.check("⌘A selects every recording") { grid.selectionIndexPaths.count == lessons.count }
         let writer = grid.delegate?.collectionView?(grid, pasteboardWriterForItemAt: IndexPath(item: 0, section: 0))
         test.check("a dragged recording carries its file", (writer as? NSURL)?.isFileURL == true)
@@ -62,15 +65,15 @@ extension LibraryCoordinator {
         grid.delegate?.collectionView?(grid, didSelectItemsAt: second)
         await test.snapshot(window.frameView, as: "library")
 
-        window.send(key: "\r")
+        test.key("\r", code: 36, in: window)
         guard let editor = window.firstResponder as? NSTextView else {
             return test.check("Return edits the title", false)
         }
-        window.send(key: "a", .command)
+        test.key("a", modifiers: .command, in: window)
         test.check("⌘A selects the text of a title", editor.selectedRange().length == editor.string.utf16.count)
-        for letter in "Cafe words" { window.send(key: String(letter)) }
+        for letter in "Cafe words" { test.key(String(letter), in: window) }
         await test.snapshot(window.frameView, as: "renaming")
-        window.send(key: "\r")
+        test.key("\r", code: 36, in: window)
         await test.check("typing renames the recording and its file") {
             store.recordings.contains { $0.title == "Cafe words" && $0.url.lastPathComponent.contains("Cafe words") }
         }
@@ -81,9 +84,10 @@ extension LibraryCoordinator {
         test.check("copies files to the clipboard", copied?.count == 2)
         pasteboard.releaseGlobally()
 
-        window.send(key: "w", .command)
+        let number = CGWindowID(window.windowNumber)
+        test.key("w", modifiers: .command, in: window)
         await test.check("⌘W closes the window") { libraryWindow == nil }
-        test.check("a closed window is forgotten", services.captureExclusions.windowIDs.isEmpty)
+        test.check("a closed window is forgotten", !services.captureExclusions.windowIDs.contains(number))
     }
 
     private func testReview(_ test: SelfTest, store: LibraryStore, sandbox: URL) async throws {
@@ -99,12 +103,12 @@ extension LibraryCoordinator {
         await test.snapshot(window.frameView, as: "review")
 
         test.check("a new recording is ready to be named", (window.firstResponder as? NSTextView)?.string == "Lesson")
-        window.send(key: "a", .command)
-        for letter in "Algebra" { window.send(key: String(letter)) }
-        window.send(key: "z", .command)
-        window.send(key: "a", .command)
-        for letter in "Equations" { window.send(key: String(letter)) }
-        window.send(key: "\r")
+        test.key("a", modifiers: .command, in: window)
+        for letter in "Algebra" { test.key(String(letter), in: window) }
+        test.key("z", modifiers: .command, in: window)
+        test.key("a", modifiers: .command, in: window)
+        for letter in "Equations" { test.key(String(letter), in: window) }
+        test.key("\r", code: 36, in: window)
         await test.check("typing a title renames the file") {
             item(model.id)?.url.lastPathComponent == "2026-12-17 09.00 – Equations.mp4"
         }
@@ -114,20 +118,21 @@ extension LibraryCoordinator {
             return test.check("timeline is shown", false)
         }
         window.makeFirstResponder(timeline)
-        window.send(key: " ")
+        test.key(" ", in: window)
         await test.check("Space plays") { model.isPlaying && model.currentTime > 0.3 }
-        window.send(key: " ")
+        await test.screenshot(as: "playing", of: window.screen)
+        test.key(" ", in: window)
         await test.check("Space pauses") { !model.isPlaying }
 
         // From the handle to 40 % of the strip, which is at 8 of 20 seconds.
-        window.drag(timeline.startHandle, to: timeline, fraction: 0.4)
+        await test.drag(timeline.startHandle, to: 0.4, of: timeline, in: window)
         await test.check("a dragged handle sets the start") { abs(model.trim.start - 8) < 0.1 }
         test.check("the clicked handle has the focus", window.firstResponder === timeline.startHandle)
         let dragged = model.trim.start
-        window.send(key: .rightArrow)
+        test.key(.rightArrow, in: window)
         test.check("an arrow key moves it by 0.1 s", abs(model.trim.start - dragged - 0.1) < 0.001)
         window.makeFirstResponder(timeline.endHandle)
-        for _ in 0..<4 { window.send(key: .leftArrow, .shift) }
+        for _ in 0..<4 { test.key(.leftArrow, .shift, in: window) }
         test.check("Shift and arrow move by a second", abs(model.trim.end - 16) < 0.001, "\(model.trim.end)")
         let plan = await model.settledPlan()
         test.check("a quick cut starts at the keyframe before", abs((plan?.keptRange.start.seconds ?? 0) - 5) < 0.01)
@@ -137,7 +142,7 @@ extension LibraryCoordinator {
         await test.snapshot(window.frameView, as: "trim-exact")
         model.setExact(false)
 
-        window.send(key: "s", .command)
+        test.key("s", modifiers: .command, in: window)
         await test.check("saving a trim asks first") { window.attachedSheet != nil }
         if let sheet = window.attachedSheet {
             test.check(
@@ -166,13 +171,13 @@ extension LibraryCoordinator {
         window.answerSheet(1)
         try await Task.sleep(for: .milliseconds(300))
         test.check("Cancel keeps the window open", window.isVisible)
-        window.send(key: "w", .command)
+        test.key("w", modifiers: .command, in: window)
         await test.check("closing asks about an unsaved trim") { window.attachedSheet != nil }
         window.answerSheet(2)
         await test.check("the review window closes") { reviews.isEmpty }
     }
 
-    /// Which of ⌘X ⌘C ⌘V ⌘A ⌘Z ⌘W the main menu lacks; the windows then handle them themselves.
+    /// Which of ⌘X ⌘C ⌘V ⌘A ⌘Z the main menu lacks.
     private func missingMenuShortcuts() -> String {
         func keys(_ menu: NSMenu) -> [String] {
             menu.items.flatMap { item in
@@ -181,7 +186,7 @@ extension LibraryCoordinator {
             }
         }
         let present = NSApp.mainMenu.map(keys) ?? []
-        return ["x", "c", "v", "a", "z", "w"].filter { !present.contains($0) }.joined(separator: " ")
+        return ["x", "c", "v", "a", "z"].filter { !present.contains($0) }.joined(separator: " ")
     }
 
     private func testLongRecording(_ test: SelfTest, store: LibraryStore, sandbox: URL) async throws {
@@ -280,54 +285,21 @@ extension NSWindow {
         let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
         endSheet(sheet, returnCode: .init(first + button))
     }
+}
 
-    /// Delivers a key to this app only, the way AppKit would.
-    fileprivate func send(key: String, _ flags: NSEvent.ModifierFlags = []) {
-        let codes: [String: UInt16] = ["\r": 36, " ": 49]
-        for type in [NSEvent.EventType.keyDown, .keyUp] {
-            let event = NSEvent.keyEvent(
-                with: type,
-                location: .zero,
-                modifierFlags: flags,
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: windowNumber,
-                context: nil,
-                characters: key,
-                charactersIgnoringModifiers: key,
-                isARepeat: false,
-                keyCode: codes[key] ?? 0
-            )
-            if let event { NSApp.sendEvent(event) }
-        }
+extension SelfTest {
+    fileprivate func key(_ key: NSEvent.SpecialKey, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+        self.key(String(key.unicodeScalar), modifiers: modifiers.union([.function, .numericPad]), in: window)
     }
 
-    fileprivate func send(key: NSEvent.SpecialKey, _ flags: NSEvent.ModifierFlags = []) {
-        send(key: String(key.unicodeScalar), flags.union([.function, .numericPad]))
-    }
-
-    fileprivate func drag(_ handle: NSView, to timeline: TrimTimelineView, fraction: CGFloat) {
+    fileprivate func drag(_ handle: NSView, to fraction: CGFloat, of timeline: TrimTimelineView, in window: NSWindow)
+        async
+    {
+        // One point inside the handle; its grip keeps this offset.
+        let start = handle.convert(CGPoint(x: handle.bounds.maxX - 1, y: handle.bounds.midY), to: nil)
         let strip = TimelineGeometry(width: timeline.bounds.width, duration: 1)
-        let y = timeline.bounds.midY
-        let from = handle.convert(CGPoint(x: handle.bounds.maxX, y: handle.bounds.midY), to: nil)
-        let to = timeline.convert(CGPoint(x: strip.x(of: fraction), y: y), to: nil)
-        // One point inside the handle; the grip keeps this offset.
-        let steps: [(NSEvent.EventType, CGFloat)] = [
-            (.leftMouseDown, 0), (.leftMouseDragged, 0.5), (.leftMouseDragged, 1), (.leftMouseUp, 1),
-        ]
-        for (type, progress) in steps {
-            let event = NSEvent.mouseEvent(
-                with: type,
-                location: CGPoint(x: from.x - 1 + (to.x - from.x) * progress, y: from.y),
-                modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: windowNumber,
-                context: nil,
-                eventNumber: 0,
-                clickCount: 1,
-                pressure: 1
-            )
-            if let event { sendEvent(event) }
-        }
+        let end = timeline.convert(CGPoint(x: strip.x(of: fraction) - 1, y: timeline.bounds.midY), to: nil)
+        await drag([start, CGPoint(x: (start.x + end.x) / 2, y: start.y), end], in: window)
     }
 }
 

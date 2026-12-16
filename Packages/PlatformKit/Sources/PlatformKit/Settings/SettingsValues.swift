@@ -77,3 +77,16 @@ public struct SavedRegion: Codable, Hashable, Sendable {
         self.rect = rect
     }
 }
+
+/// Where the teacher left a floating window.
+public struct WindowPosition: Codable, Hashable, Sendable {
+    /// `CGDisplayCreateUUIDFromDisplayID` as a string.
+    public var displayUUID: String
+    /// The window's center as a fraction (0 to 1) of the display's visible frame. (0, 0) is the bottom left.
+    public var center: CGPoint
+
+    public init(displayUUID: String, center: CGPoint) {
+        self.displayUUID = displayUUID
+        self.center = center
+    }
+}

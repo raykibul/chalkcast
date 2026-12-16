@@ -32,15 +32,13 @@ final class ReviewController {
 
     /// Title and file of the window follow the recording.
     private func followRecording() {
-        let recording = withObservationTracking {
-            model.recording
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.followRecording() }
+        observeChanges(of: self) { review in
+            guard let recording = review.model.recording else { return }
+            review.window.title = recording.title
+            review.window.representedURL = recording.isMissing ? nil : recording.url
+        } then: { review in
+            if review.model.recording != nil { review.model.reload() }
         }
-        guard let recording else { return }
-        window.title = recording.title
-        window.representedURL = recording.isMissing ? nil : recording.url
-        model.reload()
     }
 
     // MARK: - Actions

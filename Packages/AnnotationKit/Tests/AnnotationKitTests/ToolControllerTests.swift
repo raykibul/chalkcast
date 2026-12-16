@@ -264,6 +264,18 @@ import Testing
         #expect(controller.liveContent.selection?.handles.isEmpty == true)
     }
 
+    @Test func presetWidthsReplaceTheDefaults() {
+        controller.presetWidths = [.medium: 6]
+        controller.tool = .line
+        controller.drag(point(0, 0), point(50, 0))
+        controller.tool = .highlighter
+        controller.drag(point(0, 0), point(50, 0))
+        controller.setWidth(.thin)
+        controller.tool = .line
+        controller.drag(point(0, 0), point(50, 0))
+        #expect(figures.map(\.style.width) == [6, 28, 2])
+    }
+
     @Test func restylingTheSelectionIsUndoable() {
         add(makeFigure(.rect, [point(0, 0), point(50, 50)]))
         controller.tool = .select

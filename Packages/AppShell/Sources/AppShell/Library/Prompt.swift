@@ -8,10 +8,13 @@ struct Prompt {
         var isDestructive = false
     }
 
-    let exclusions: CaptureExclusions
+    let services: AppServices
+
+    private var exclusions: CaptureExclusions { services.captureExclusions }
 
     /// Returns the index of the chosen button. The first is the default; one called "Cancel" answers to Escape.
     func ask(_ title: String, _ message: String, choices: [Choice], on window: NSWindow?) async -> Int {
+        services.annotation.uncoverWindows()
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message

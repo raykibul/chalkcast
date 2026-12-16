@@ -28,7 +28,7 @@ final class LibraryCoordinator: FeatureCoordinator {
     @ObservationIgnored private var needsAnotherScan = false
     @ObservationIgnored private var isStopped = false
 
-    var prompt: Prompt { Prompt(exclusions: services.captureExclusions) }
+    var prompt: Prompt { Prompt(services: services) }
 
     convenience init(services: AppServices) {
         let (configuration, settings) = (services.configuration, services.settings)
@@ -100,21 +100,16 @@ final class LibraryCoordinator: FeatureCoordinator {
     // MARK: - Keeping up with the folder
 
     private func followFolderSetting() {
-        withObservationTracking {
-            _ = folderSetting()
-        } onChange: { [weak self] in
-            // Called before the new value is in place.
-            Task { @MainActor in
-                guard let self, !self.isStopped else { return }
-                self.followFolderSetting()
-                await self.useFolder(self.folderSetting())
-            }
+        observeChanges(of: self) { library in
+            _ = library.folderSetting()
+        } then: { library in
+            Task { await library.useFolder(library.folderSetting()) }
         }
     }
 
     /// Recordings in the old folder stay in the list.
     func useFolder(_ folder: URL) async {
-        guard let store, folder.standardizedFileURL != store.folder.standardizedFileURL else { return }
+        guard !isStopped, let store, folder.standardizedFileURL != store.folder.standardizedFileURL else { return }
         do {
             try await store.changeFolder(to: folder)
             setProblem(.folderUnreadable, false)
