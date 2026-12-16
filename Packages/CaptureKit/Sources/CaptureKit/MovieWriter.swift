@@ -17,6 +17,7 @@ final class MovieWriter {
     private let video: AVAssetWriterInput
     private var videoFormat: CMVideoFormatDescription?
     private let waitsForEncoder: Bool
+    private let acceptsVideo: @Sendable () -> Bool
     private(set) var microphone: AudioInput?
     private(set) var systemAudio: AudioInput?
 
@@ -25,8 +26,16 @@ final class MovieWriter {
         return .writingFailed(writer.error?.localizedDescription ?? "unknown error")
     }
 
-    init(url: URL, size: CGSize, configuration: RecordingConfiguration, waitsForEncoder: Bool) throws {
+    /// `acceptsVideo` lets tests make the encoder look busy.
+    init(
+        url: URL,
+        size: CGSize,
+        configuration: RecordingConfiguration,
+        waitsForEncoder: Bool,
+        acceptsVideo: @escaping @Sendable () -> Bool = { true }
+    ) throws {
         self.url = url
+        self.acceptsVideo = acceptsVideo
         self.waitsForEncoder = waitsForEncoder
         writer = try AVAssetWriter(outputURL: url, fileType: .mov)
         writer.movieFragmentInterval = CMTime(value: 2, timescale: 1)
@@ -82,7 +91,7 @@ final class MovieWriter {
     func appendVideo(_ pixels: CVPixelBuffer, at time: CMTime, duration: CMTime) -> AppendResult {
         if waitsForEncoder { waitUntilReady(video) }
         guard writer.status == .writing else { return .failed }
-        guard video.isReadyForMoreMediaData else { return .encoderBusy }
+        guard video.isReadyForMoreMediaData, acceptsVideo() else { return .encoderBusy }
         if videoFormat.map({ !CMVideoFormatDescriptionMatchesImageBuffer($0, imageBuffer: pixels) }) ?? true {
             videoFormat = try? CMVideoFormatDescription(imageBuffer: pixels)
         }
@@ -140,9 +149,13 @@ final class MovieWriter {
         audio?.pending.removeFirst(written)
     }
 
-    /// Ends the file at `end`. On an error the fragments written so far stay on disk.
-    func finish(at end: CMTime, isolation: isolated (any Actor)? = #isolation) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+    /// Ends the file at `end`, waiting until `deadline` for the encoder to take the remaining sound. On an error the
+    /// fragments written so far stay on disk. The file may be moved on its volume meanwhile.
+    func finish(
+        at end: CMTime,
+        by deadline: ContinuousClock.Instant,
+        isolation: isolated (any Actor)? = #isolation
+    ) async throws {
         flushAudio()
         while writer.status == .writing, ContinuousClock.now < deadline,
             !(microphone?.pending.isEmpty ?? true) || !(systemAudio?.pending.isEmpty ?? true)
@@ -163,9 +176,9 @@ final class MovieWriter {
         writer.cancelWriting()
     }
 
-    /// Waits for the final frame to be accepted, for up to two seconds.
-    func waitForVideo(isolation: isolated (any Actor)? = #isolation) async {
-        for _ in 0..<400 where writer.status == .writing && !video.isReadyForMoreMediaData {
+    /// Waits until the encoder can take a frame.
+    func waitForVideo(by deadline: ContinuousClock.Instant, isolation: isolated (any Actor)? = #isolation) async {
+        while writer.status == .writing, !video.isReadyForMoreMediaData || !acceptsVideo(), .now < deadline {
             try? await Task.sleep(for: .milliseconds(5))
         }
     }

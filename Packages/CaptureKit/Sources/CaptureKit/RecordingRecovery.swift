@@ -13,7 +13,8 @@ public struct InterruptedRecording: Sendable, Identifiable, Equatable {
     public var duration: TimeInterval
 }
 
-/// Finds and repairs recordings that were never finished. Files of sessions running in this process are left alone.
+/// Finds and repairs recordings that were never finished. Files that are still being written or
+/// converted, by this or any other process, are left alone.
 public enum RecordingRecovery {
     /// Interrupted recordings with playable content, newest first. Call at launch with the library folder.
     public static func interruptedRecordings(in library: URL) async -> [InterruptedRecording] {
@@ -24,7 +25,7 @@ public enum RecordingRecovery {
                 includingPropertiesForKeys: [.creationDateKey]
             )) ?? []
         var found: [InterruptedRecording] = []
-        for file in files where file.pathExtension == "mov" && !RecordingFiles.isActive(file) {
+        for file in files where file.pathExtension == "mov" && !InProgressClaim.isClaimed(file) {
             guard let duration = await playableDuration(of: file) else { continue }
             let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate
             found.append(
@@ -48,12 +49,13 @@ public enum RecordingRecovery {
     static func recover(
         _ recording: InterruptedRecording,
         into library: URL,
-        remux: Remuxer
+        remux: @escaping Remuxer
     ) async throws -> FinishedRecording {
-        guard !RecordingFiles.isActive(recording.url), await playableDuration(of: recording.url) != nil else {
-            throw RecordingError.notRecoverable
-        }
-        let url = try await RecordingFiles.publish(recording.url, into: library, remux: remux)
+        guard let claim = InProgressClaim.claim(recording.url) else { throw RecordingError.notRecoverable }
+        defer { claim.release() }
+        guard await playableDuration(of: recording.url) != nil else { throw RecordingError.notRecoverable }
+        let limit = RecordingFiles.finishingLimit(bytes: RecordingFiles.size(of: recording.url))
+        let url = try await RecordingFiles.publish(recording.url, into: library, by: .now + limit, remux: remux)
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds
         let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)
@@ -67,7 +69,8 @@ public enum RecordingRecovery {
 
     /// Deletes an interrupted recording for good. Ask first.
     public static func discard(_ recording: InterruptedRecording) throws {
-        guard !RecordingFiles.isActive(recording.url) else { throw RecordingError.invalidState }
+        guard let claim = InProgressClaim.claim(recording.url) else { throw RecordingError.invalidState }
+        defer { claim.release() }
         RecordingFiles.removeConversionLeftovers(of: recording.url)
         try FileManager.default.removeItem(at: recording.url)
     }

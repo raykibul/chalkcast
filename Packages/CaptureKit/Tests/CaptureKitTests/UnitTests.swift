@@ -203,3 +203,70 @@ private func seconds(_ value: Double) -> CMTime { CMTime(seconds: value, preferr
     }
     #expect(abs(total - 48_000) < 100)
 }
+
+@Suite struct WaitingTests {
+    @Test func waitingEndsAtTheDeadline() async {
+        let slow = Task { try? await Task.sleep(for: .seconds(60)) }
+        defer { slow.cancel() }
+        let start = ContinuousClock.now
+        #expect(await outcome(of: slow, by: start + .milliseconds(100)) == nil)
+        #expect(ContinuousClock.now - start < .seconds(20))
+        #expect(!slow.isCancelled)
+        #expect(await outcome(of: Task { 7 }, by: .now + .seconds(30)) == .success(7))
+    }
+
+    @Test func finishingLimitGrowsWithTheFile() {
+        #expect(RecordingFiles.finishingLimit(bytes: 0) == .seconds(30))
+        #expect(RecordingFiles.finishingLimit(bytes: 1_900_000_000) == .seconds(220))
+    }
+}
+
+@Suite struct LatestSettingTests {
+    /// Stands in for something slow, such as changing the filter of a running stream.
+    private actor Target {
+        var applied: [Int] = []
+        private var isOpen: Bool
+        init(isOpen: Bool) { self.isOpen = isOpen }
+        func open() { isOpen = true }
+        func apply(_ value: Int) async throws {
+            while !isOpen { try await Task.sleep(for: .milliseconds(5)) }
+            applied.append(value)
+            if value < 0 { throw RecordingError.targetUnavailable }
+        }
+    }
+
+    @Test func valuesFromBeforeTheStartAreApplied() async throws {
+        let target = Target(isOpen: true)
+        let setting = LatestSetting<Int>()
+        try await setting.set(1)
+        try await setting.set(2)
+        #expect(await target.applied.isEmpty)
+        try await setting.start { try await target.apply($0) }
+        #expect(await target.applied == [2])
+        try await setting.set(3)
+        #expect(await target.applied == [2, 3])
+    }
+
+    @Test func overlappingCallsEndWithTheLatest() async throws {
+        let target = Target(isOpen: false)
+        let setting = LatestSetting<Int>()
+        try await setting.start { try await target.apply($0) }
+        var calls: [Task<Void, any Error>] = []
+        for value in 1...5 {
+            calls.append(Task { try await setting.set(value) })
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await target.open()
+        for call in calls { try await call.value }
+        #expect(await target.applied == [1, 5])
+    }
+
+    @Test func failuresAreReported() async throws {
+        let target = Target(isOpen: true)
+        let setting = LatestSetting<Int>()
+        try await setting.start { try await target.apply($0) }
+        await #expect(throws: RecordingError.targetUnavailable) { try await setting.set(-1) }
+        try await setting.set(4)
+        #expect(await target.applied == [-1, 4])
+    }
+}

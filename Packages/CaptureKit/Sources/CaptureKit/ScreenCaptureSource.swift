@@ -10,6 +10,7 @@ public actor ScreenCaptureSource: CaptureSource {
     private var receiver: StreamReceiver?
     private var activity: (any NSObjectProtocol)?
     private var microphoneWatch: Task<Void, Never>?
+    private let hiddenWindows = LatestSetting<[CGWindowID]>()
 
     public init() {}
 
@@ -60,6 +61,14 @@ public actor ScreenCaptureSource: CaptureSource {
             try? await stream.stopCapture()
             throw RecordingError.cancelled
         }
+        do {
+            // Also applies what was asked for while the stream was starting.
+            try await hiddenWindows.start { [weak self] ids in try await self?.hideWindows(ids) }
+        } catch {
+            await stop()
+            throw Self.recordingError(error)
+        }
+        guard self.stream === stream else { throw RecordingError.cancelled }
         // A lesson on a still slide must not put the Mac to sleep.
         activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleDisplaySleepDisabled, .idleSystemSleepDisabled],
@@ -74,6 +83,7 @@ public actor ScreenCaptureSource: CaptureSource {
         microphoneWatch = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
+        await hiddenWindows.stop()
         guard let stream else { return }
         self.stream = nil
         // Fails when the stream has ended already, which is what we want.
@@ -90,7 +100,12 @@ public actor ScreenCaptureSource: CaptureSource {
         configuration?.microphoneID = device.id
     }
 
+    /// Calls made before or during `start` take effect when it is done. Of overlapping calls the latest wins.
     public func updateExcludedWindows(_ ids: [CGWindowID]) async throws {
+        do { try await hiddenWindows.set(ids) } catch { throw Self.recordingError(error) }
+    }
+
+    private func hideWindows(_ ids: [CGWindowID]) async throws {
         guard let stream, let configuration else { return }
         if case .window = configuration.target { return }
         let picture = try await CapturePicture(target: configuration.target, excludedWindowIDs: ids)
@@ -139,7 +154,8 @@ public actor ScreenCaptureSource: CaptureSource {
     }
 
     fileprivate static func recordingError(_ error: any Error) -> RecordingError {
-        switch (error as? SCStreamError)?.code {
+        if let error = error as? RecordingError { return error }
+        return switch (error as? SCStreamError)?.code {
         case .userStopped: .captureStoppedByUser
         case .userDeclined: .screenRecordingNotPermitted
         case .noDisplayList, .noWindowList, .noCaptureSource: .targetUnavailable

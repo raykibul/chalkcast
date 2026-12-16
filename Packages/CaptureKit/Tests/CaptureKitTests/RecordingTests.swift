@@ -35,7 +35,7 @@ import Testing
         #expect(abs(movie.frames.count - Int(5.3 * Double(preset.framesPerSecond))) <= 2)
 
         guard FFprobe.isInstalled else { return }
-        let report = try FFprobe.report(recording.url)
+        let report = try await FFprobe.report(recording.url)
         #expect(report.streams.map(\.codecName) == [codec == .hevc ? "hevc" : "h264", "aac", "aac"])
         #expect(report.streams.first?.codecTagString == (codec == .hevc ? "hvc1" : "avc1"))
         #expect(report.streams.first?.width == Int(size.width) && report.streams.first?.height == Int(size.height))
@@ -144,6 +144,77 @@ import Testing
         #expect(abs((movie.luma(at: 2.01) ?? 0) - 120) < 4)
         #expect(abs((movie.luma(at: 3.99) ?? 0) - 120) < 4)
         #expect(movie.frames.allSatisfy { $0.luma < 130 })
+    }
+
+    /// The encoder is busy from the start until after a pause begins, so the opening picture has to be written later.
+    @Test(arguments: [false, true])
+    func busyEncoderDoesNotLetPausesIn(catchesUpDuringPause: Bool) async throws {
+        let library = try TemporaryLibrary()
+        var script = SyntheticCaptureSource.Script()
+        script.stillScreen = [0..<1000]
+        let isFree = Switch(false)
+        let seams = RecordingSession.Seams(encoderAcceptsVideo: { isFree.isOn })
+        let rig = Rig(library.configuration(), script: script, seams: seams)
+        try await rig.session.prepare()
+        await rig.sendFrame(luma: 40)
+        try await rig.session.beginWriting()
+        await rig.advance(0.3)
+        await rig.session.pause()
+        await rig.sendFrame(luma: 220)  // private
+        isFree.isOn = catchesUpDuringPause
+        await rig.advance(1)
+        isFree.isOn = true
+        let movie = try await Movie(try await rig.session.stop().url)
+        #expect(abs(movie.videoEnd - 0.3) < 0.01)
+        #expect(movie.frames.first?.time == 0)
+        #expect(movie.frames.allSatisfy { abs($0.luma - 40) < 4 })
+    }
+
+    @Test func droppedFramesAreCountedAndTheLastOneIsMadeUpFor() async throws {
+        let library = try TemporaryLibrary()
+        var script = SyntheticCaptureSource.Script()
+        script.stillScreen = [0..<1000]
+        let isFree = Switch(true)
+        let seams = RecordingSession.Seams(encoderAcceptsVideo: { isFree.isOn })
+        let rig = Rig(library.configuration(), script: script, seams: seams)
+        try await rig.session.prepare()
+        await rig.sendFrame(luma: 40)
+        try await rig.session.beginWriting()
+        await rig.advance(1)
+        isFree.isOn = false
+        for luma: UInt8 in [80, 100, 120] {
+            await rig.sendFrame(luma: luma)
+            await rig.advance(0.1)
+        }
+        isFree.isOn = true
+        await rig.advance(1)
+        let recording = try await rig.session.stop()
+        #expect(recording.statistics.framesDropped == 3)
+        let movie = try await Movie(recording.url)
+        #expect(abs(movie.videoEnd - 2.3) < 0.01)
+        #expect(zip(movie.frames, movie.frames.dropFirst()).allSatisfy { $0.time < $1.time })
+        // Written later, but shown from the moment it was on screen.
+        #expect(abs((movie.luma(at: 1.15) ?? 0) - 40) < 4)
+        #expect(abs((movie.luma(at: 1.25) ?? 0) - 120) < 4)
+        #expect(movie.frames.allSatisfy { abs($0.luma - 40) < 4 || abs($0.luma - 120) < 4 })
+    }
+
+    /// Sound arrives 150 ms after it was made; what was said right before `stop()` still belongs in the file.
+    @Test func stoppingWaitsForSoundOnItsWay() async throws {
+        let library = try TemporaryLibrary()
+        var script = SyntheticCaptureSource.Script()
+        script.beatInterval = 1000
+        script.beatLength = 1000  // sound all the time
+        let source = LateSource(SyntheticCaptureSource(script: script), by: .milliseconds(150))
+        let session = RecordingSession(configuration: library.configuration(), source: source)
+        try await session.prepare()
+        try await Task.sleep(for: .milliseconds(500))
+        try await session.beginWriting()
+        try await Task.sleep(for: .seconds(1.5))
+        let recording = try await session.stop()
+        let movie = try await Movie(recording.url)
+        let last = movie.sound[0].lastIndex { abs($0) > 0.2 } ?? 0
+        #expect(abs(Double(last) / 48_000 - recording.duration) < 0.03)
     }
 
     @Test func strangeTimestampsAreHandled() async throws {
@@ -393,16 +464,65 @@ import Testing
 
     @Test func failedConversionKeepsTheMovie() async throws {
         let library = try TemporaryLibrary()
-        let rig = Rig(library.configuration()) { _, output in
+        let seams = RecordingSession.Seams(remux: { _, output in
             try Data("half a file".utf8).write(to: output)
             throw CocoaError(.fileWriteOutOfSpace)
-        }
+        })
+        let rig = Rig(library.configuration(), seams: seams)
         try await rig.begin()
         await rig.advance(2)
         let recording = try await rig.session.stop()
         #expect(recording.url.pathExtension == "mov")
         #expect(library.files.count == 1 && library.inProgress.isEmpty)
         #expect(abs(try await Movie(recording.url).duration - 2) < 0.03)
+    }
+
+    /// A conversion that hangs, even when told to stop, must not keep the recording from the teacher.
+    @Test func endlessConversionIsGivenUp() async throws {
+        let library = try TemporaryLibrary()
+        let mayEnd = Switch(false)
+        let seams = RecordingSession.Seams(
+            remux: { _, output in
+                try Data("half a file".utf8).write(to: output)
+                await Task.detached {
+                    while !mayEnd.isOn { try? await Task.sleep(for: .milliseconds(10)) }
+                }.value
+                try Data("too late".utf8).write(to: output)
+            },
+            finishingLimit: { _ in .seconds(2) }
+        )
+        let rig = Rig(library.configuration(), seams: seams)
+        try await rig.begin()
+        await rig.advance(3)
+        let start = ContinuousClock.now
+        let recording = try await rig.session.stop()
+        #expect(ContinuousClock.now - start < .seconds(10))
+        #expect(recording.url.pathExtension == "mov")
+        #expect(library.inProgress.isEmpty && library.locks.isEmpty)
+        let movie = try await Movie(recording.url)
+        #expect(abs(movie.videoEnd - 3) < 0.01 && abs(movie.audioEnds[0] - 3) < 0.03)
+
+        mayEnd.isOn = true
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(library.files == [recording.url.lastPathComponent] && library.inProgress.isEmpty)
+    }
+
+    /// Out of time before the movie itself is complete: it is handed over, and completed where it is now.
+    @Test func movieIsHandedOverWhileItIsFinished() async throws {
+        let library = try TemporaryLibrary()
+        let rig = Rig(library.configuration(), seams: .init(finishingLimit: { _ in .zero }))
+        try await rig.begin()
+        await rig.advance(6)
+        let recording = try await rig.session.stop()
+        #expect(recording.url.pathExtension == "mov" && library.inProgress.isEmpty)
+        var duration = 0.0
+        for _ in 0..<500 where abs(duration - 6) > 0.03 {
+            try await Task.sleep(for: .milliseconds(20))
+            duration = (try? await AVURLAsset(url: recording.url).load(.duration).seconds) ?? 0
+        }
+        let movie = try await Movie(recording.url)
+        #expect(abs(movie.videoEnd - 6) < 0.05 && abs(movie.audioEnds[0] - 6) < 0.05)
+        #expect(library.files == [recording.url.lastPathComponent] && library.inProgress.isEmpty)
     }
 
     @Test func existingFilesAreNeverReplaced() async throws {
@@ -434,21 +554,33 @@ import Testing
     /// Records in another process, kills it without warning and recovers the file.
     @Test(arguments: [false, true]) func killedRecordingIsRecovered(isStill: Bool) async throws {
         let library = try TemporaryLibrary()
-        let process = Process()
-        process.executableURL = Bundle(for: TemporaryLibrary.self).bundleURL.deletingLastPathComponent()
+        let probe = Bundle(for: TemporaryLibrary.self).bundleURL.deletingLastPathComponent()
             .appending(path: "CaptureKitProbe")
-        process.arguments = ["crash", library.url.path] + (isStill ? ["still"] : [])
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
-        #expect(String(data: pipe.fileHandleForReading.availableData, encoding: .utf8) == "recording\n")
+        let child = try Child(probe, ["crash", library.url.path] + (isStill ? ["still"] : []))
+        let greeting = await child.firstOutput(within: .seconds(30))
         let start = ContinuousClock.now
-        try await Task.sleep(for: .seconds(9.3))
-        kill(process.processIdentifier, SIGKILL)
+        guard greeting == Data("recording\n".utf8) else {
+            await child.killIfRunning()
+            Issue.record("The other process did not start recording")
+            return
+        }
+
+        // While the other process records, its file is not offered and cannot be taken or deleted.
+        try await Task.sleep(for: .seconds(5))
+        let running = try #require(library.inProgress.first)
+        let movieInProgress = RecordingFiles.inProgressFolder(in: library.url).appending(path: running)
+        let taken = InterruptedRecording(url: movieInProgress, name: "taken", startedAt: Date(), duration: 1)
+        #expect(await RecordingRecovery.interruptedRecordings(in: library.url).isEmpty)
+        await #expect(throws: RecordingError.notRecoverable) {
+            try await RecordingRecovery.recover(taken, into: library.url)
+        }
+        #expect(throws: RecordingError.invalidState) { try RecordingRecovery.discard(taken) }
+        #expect(library.files.isEmpty && library.inProgress == [running])
+
+        try await Task.sleep(until: start + .seconds(9.3))
+        kill(child.processIdentifier, SIGKILL)
         let recorded = (ContinuousClock.now - start) / .seconds(1)
-        process.waitUntilExit()
-        #expect(process.terminationReason == .uncaughtSignal)
+        #expect(await child.exit(within: .seconds(20)) == -SIGKILL)
 
         let found = await RecordingRecovery.interruptedRecordings(in: library.url)
         let interrupted = try #require(found.first)
@@ -460,12 +592,40 @@ import Testing
         #expect(movie.duration > recorded - 3 && movie.duration < recorded + 0.5)
         #expect(movie.videoEnd > recorded - 3 && movie.audioEnds.allSatisfy { $0 > recorded - 3 })
         #expect(zip(movie.frames, movie.frames.dropFirst()).allSatisfy { $0.time < $1.time })
-        #expect(library.inProgress.isEmpty)
+        #expect(library.inProgress.isEmpty && library.locks.isEmpty)
         #expect(await RecordingRecovery.interruptedRecordings(in: library.url).isEmpty)
         if isStill { return }
         let beeps = movie.beeps(track: 0)
         let offsets = movie.flashes.dropLast().compactMap { flash in beeps.map { abs($0 - flash) }.min() }
         #expect(offsets.count >= 4 && offsets.allSatisfy { $0 < 0.02 })
+    }
+
+    /// Other processes must also keep away while the file is being converted.
+    @Test func theFileStaysLockedUntilItIsSaved() async throws {
+        let library = try TemporaryLibrary()
+        let isConverting = Switch(false)
+        let mayFinish = Switch(false)
+        let seams = RecordingSession.Seams(remux: { movie, output in
+            isConverting.isOn = true
+            while !mayFinish.isOn { try await Task.sleep(for: .milliseconds(10)) }
+            try await passthroughRemux(movie, to: output)
+        })
+        let rig = Rig(library.configuration(), seams: seams)
+        try await rig.begin()
+        await rig.advance(1)
+        let name = try #require(library.inProgress.first)
+        let path = InProgressClaim.lockPath(RecordingFiles.inProgressFolder(in: library.url).appending(path: name))
+        // Opened separately, so it conflicts like a lock of another process.
+        let file = open(path, O_RDONLY)
+        defer { close(file) }
+        #expect(file >= 0 && flock(file, LOCK_EX | LOCK_NB) != 0)
+        let stopping = Task { try await rig.session.stop() }
+        for _ in 0..<1000 where !isConverting.isOn { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(isConverting.isOn && flock(file, LOCK_EX | LOCK_NB) != 0)
+        mayFinish.isOn = true
+        #expect(try await stopping.value.url.pathExtension == "mp4")
+        #expect(flock(file, LOCK_EX | LOCK_NB) == 0)
+        #expect(library.locks.isEmpty)
     }
 
     @Test func runningRecordingsAndJunkAreLeftAlone() async throws {

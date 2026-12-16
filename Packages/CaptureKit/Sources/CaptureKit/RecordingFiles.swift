@@ -1,13 +1,10 @@
 import AVFoundation
-import Synchronization
 
 /// Names, places and moves recording files. Nothing here ever replaces an existing file.
 enum RecordingFiles {
     static let inProgressFolderName = ".inprogress"
     private static let remuxSuffix = ".remux.mp4"
-
-    /// In-progress files that belong to a running session, so recovery leaves them alone.
-    private static let active = Mutex<Set<String>>([])
+    private static let conversionTagLength = 8
 
     static func inProgressFolder(in library: URL) -> URL {
         library.appending(path: inProgressFolderName, directoryHint: .isDirectory)
@@ -47,32 +44,25 @@ enum RecordingFiles {
         return "\(stamp) – \(clean.isEmpty ? "Lesson" : clean)"
     }
 
-    /// Reserves a new in-progress `.mov` for a session. Pair with `release`.
-    static func reserveInProgress(in library: URL, baseName: String) -> URL {
+    /// A new in-progress `.mov` that belongs to the caller until the claim is released.
+    static func reserveInProgress(in library: URL, baseName: String) -> (movie: URL, claim: InProgressClaim) {
         let folder = inProgressFolder(in: library)
-        return active.withLock { active in
-            for name in names(baseName) {
-                let url = folder.appending(path: name + ".mov")
-                if !active.contains(key(url)), !FileManager.default.fileExists(atPath: url.path) {
-                    active.insert(key(url))
-                    return url
-                }
-            }
-            fatalError("names is endless")
+        for name in names(baseName) {
+            let movie = folder.appending(path: name + ".mov")
+            guard let claim = InProgressClaim.claim(movie) else { continue }
+            if !FileManager.default.fileExists(atPath: movie.path) { return (movie, claim) }
+            claim.release()
         }
+        fatalError("names is endless")
     }
 
-    static func release(_ url: URL) { _ = active.withLock { $0.remove(key(url)) } }
-
-    static func isActive(_ url: URL) -> Bool { active.withLock { $0.contains(key(url)) } }
-
-    /// The same for every way to write the folder's path, such as /var and /private/var.
-    private static func key(_ url: URL) -> String {
-        let folder = url.deletingLastPathComponent().path
-        let resolved = realpath(folder, nil)
-        defer { free(resolved) }
-        return (resolved.map { String(cString: $0) } ?? folder) + "/" + url.lastPathComponent
+    static func size(of file: URL) -> Int64 {
+        ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64) ?? 0
     }
+
+    /// How long finishing a movie of this size may take: 30 s plus time to copy it at 10 MB/s, slower than any disk that
+    /// can be recorded to. About four minutes for an hour in standard quality.
+    static func finishingLimit(bytes: Int64) -> Duration { .seconds(30 + Double(bytes) / 10_000_000) }
 
     /// Moves `file` into `folder` as "baseName.ext", or "baseName 2.ext" and so on when taken.
     static func move(_ file: URL, into folder: URL, baseName: String) throws -> URL {
@@ -97,27 +87,50 @@ enum RecordingFiles {
     }
 
     /// Turns an in-progress `.mov` into a file in the library and removes it. Falls back to moving the `.mov` itself
-    /// when the conversion fails; if even that fails the `.mov` stays where it is.
-    static func publish(_ movie: URL, into library: URL, remux: Remuxer) async throws -> URL {
+    /// when the conversion fails or is not done by `deadline`; if even that fails the `.mov` stays where it is. The
+    /// caller holds the claim on the movie.
+    static func publish(
+        _ movie: URL,
+        into library: URL,
+        by deadline: ContinuousClock.Instant,
+        remux: @escaping Remuxer
+    ) async throws -> URL {
         let baseName = movie.deletingPathExtension().lastPathComponent
-        let converted = movie.deletingLastPathComponent().appending(path: baseName + remuxSuffix)
-        // Only ever a leftover of an interrupted conversion of this very file.
-        try? FileManager.default.removeItem(at: converted)
-        do {
-            try await remux(movie, converted)
-            let result = try move(converted, into: library, baseName: baseName)
-            try? FileManager.default.removeItem(at: movie)
-            return result
-        } catch {
+        removeConversionLeftovers(of: movie)
+        // A name of its own, because a conversion that was given up may still be running.
+        let converted = movie.deletingLastPathComponent()
+            .appending(path: "\(baseName).\(UUID().uuidString.prefix(conversionTagLength))\(remuxSuffix)")
+        let conversion = Task { try await remux(movie, converted) }
+        switch await outcome(of: conversion, by: deadline) {
+        case .success:
+            if let result = try? move(converted, into: library, baseName: baseName) {
+                try? FileManager.default.removeItem(at: movie)
+                return result
+            }
+            log.error("Could not move the converted file, keeping the mov")
+        case .failure(let error):
             log.error("Remux failed, keeping the mov: \(error.localizedDescription, privacy: .private)")
-            try? FileManager.default.removeItem(at: converted)
-            return try move(movie, into: library, baseName: baseName)
+        case nil:
+            log.error("Remux took too long, keeping the mov")
+            conversion.cancel()
+            Task {
+                _ = await conversion.result
+                try? FileManager.default.removeItem(at: converted)
+            }
         }
+        try? FileManager.default.removeItem(at: converted)
+        return try move(movie, into: library, baseName: baseName)
     }
 
+    /// Deletes what interrupted conversions of this very movie left behind.
     static func removeConversionLeftovers(of movie: URL) {
-        let name = movie.deletingPathExtension().lastPathComponent + remuxSuffix
-        try? FileManager.default.removeItem(at: movie.deletingLastPathComponent().appending(path: name))
+        let prefix = movie.deletingPathExtension().lastPathComponent + "."
+        let length = prefix.count + conversionTagLength + remuxSuffix.count
+        let folder = movie.deletingLastPathComponent()
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        where name.hasPrefix(prefix) && name.hasSuffix(remuxSuffix) && name.count == length {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        }
     }
 }
 
@@ -129,7 +142,7 @@ typealias Remuxer = @Sendable (_ movie: URL, _ output: URL) async throws -> Void
     guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
         throw CocoaError(.fileWriteUnknown)
     }
-    export.shouldOptimizeForNetworkUse = true
+    // `shouldOptimizeForNetworkUse` stays off: it writes everything twice, which takes several times as long.
     try await export.export(to: output, as: .mp4)
 
     let result = AVURLAsset(url: output)
