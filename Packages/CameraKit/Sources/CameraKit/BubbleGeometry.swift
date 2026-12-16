@@ -45,7 +45,8 @@ public struct BubbleEdges: OptionSet, Sendable {
 /// Size and position rules for the bubble window. Pure math in screen coordinates (points, y pointing up).
 ///
 /// A circle is always square. A rounded rectangle has the 16:9 shape of the camera picture, so nothing is cropped.
-/// The size limits apply to the height, which is the shorter side of both.
+/// The size limits apply to the height, which is the shorter side of both. On a narrow display the width, with the
+/// corner margin on both sides, also has to fit.
 public struct BubbleGeometry: Sendable, Equatable {
     public static let minimumHeight: CGFloat = 120
     /// Share of the display's full height.
@@ -86,7 +87,8 @@ public struct BubbleGeometry: Sendable, Equatable {
     }
 
     private func maximumHeight(on screen: BubbleScreen) -> CGFloat {
-        max(screen.frame.height * Self.maximumHeightShare, Self.minimumHeight)
+        let widest = screen.visibleFrame.width - 2 * Self.cornerMargin
+        return max(min(screen.frame.height * Self.maximumHeightShare, widest / aspectRatio), Self.minimumHeight)
     }
 
     // MARK: Position
@@ -127,12 +129,20 @@ public struct BubbleGeometry: Sendable, Equatable {
         }
     }
 
-    /// Moves the bubble as little as possible so that it is completely visible. Use it when displays change, too.
+    /// Shrinks the bubble if it is too large for this display, and moves it as little as possible so that it is completely
+    /// visible. Use it when displays change, too.
     public func clamped(_ frame: CGRect, to screen: BubbleScreen) -> CGRect {
         let area = screen.visibleFrame
         var result = frame
-        result.origin.x = max(min(frame.minX, area.maxX - frame.width), area.minX)
-        result.origin.y = max(min(frame.minY, area.maxY - frame.height), area.minY)
+        if frame.height > maximumHeight(on: screen) {
+            let size = self.size(height: frame.height, on: screen)
+            result = CGRect(
+                origin: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2),
+                size: size
+            )
+        }
+        result.origin.x = max(min(result.minX, area.maxX - result.width), area.minX)
+        result.origin.y = max(min(result.minY, area.maxY - result.height), area.minY)
         return result
     }
 

@@ -57,6 +57,31 @@ struct BubbleGeometryTests {
         #expect(circle.dropped(nearby, on: [main, second]) == frame)
     }
 
+    @Test func aBubbleTooLargeForItsNewDisplayShrinks() {
+        let large = BubbleScreen(
+            frame: CGRect(x: 1440, y: 0, width: 2560, height: 1440),
+            visibleFrame: CGRect(x: 1440, y: 0, width: 2560, height: 1415)
+        )
+        let size = circle.size(height: 720, on: large)
+        #expect(size.height == 720)
+        let dropped = circle.dropped(CGRect(origin: CGPoint(x: 400, y: 100), size: size), on: [main, large])
+        #expect(dropped == CGRect(x: 535, y: 235, width: 450, height: 450))
+        #expect(circle.clamped(CGRect(origin: CGPoint(x: 5000, y: 100), size: size), to: main).height == 450)
+    }
+
+    @Test func aWideBubbleFitsANarrowDisplay() {
+        let portrait = BubbleScreen(
+            frame: CGRect(x: 0, y: 0, width: 1080, height: 1920),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1080, height: 1895)
+        )
+        let size = rect.size(height: 5000, on: portrait)
+        #expect(abs(size.width - 1032) < 0.01 && abs(size.width / size.height - 16 / 9) < 0.001)
+        for corner in BubbleCorner.allCases {
+            #expect(portrait.visibleFrame.contains(rect.frame(size: size, in: corner, of: portrait)))
+        }
+        #expect(circle.size(height: 5000, on: portrait).height == 960)
+    }
+
     @Test func droppingInTheMiddleDoesNotSnap() {
         let frame = CGRect(x: 600, y: 400, width: 200, height: 200)
         #expect(circle.dropped(frame, on: [main, second]) == frame)
