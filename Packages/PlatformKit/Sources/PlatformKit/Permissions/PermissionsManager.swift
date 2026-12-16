@@ -34,6 +34,9 @@ public final class PermissionsManager {
 
     /// Asks the system for access, unless it is already granted, and returns the new status.
     ///
+    /// Also worth calling when the status is `.denied`: it prompts if the system's entry was reset, and otherwise
+    /// shows nothing.
+    ///
     /// For screen recording the system call returns while its dialog is still open, so the first request
     /// normally returns `.denied`. The user then switches Chalkcast on in System Settings, and macOS may only
     /// report the change after a relaunch: offer both "Open System Settings" and "Quit and reopen".

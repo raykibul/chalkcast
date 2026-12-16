@@ -67,6 +67,21 @@ struct PermissionsManagerTests {
         #expect(provider.requests == [.camera])
     }
 
+    /// macOS reports a reset of the camera entry, but not of the screen recording entry; there, asking again helps.
+    @Test func recoversAfterASystemReset() async {
+        provider.answerWhenAsked = .denied
+        let manager = makeManager()
+        await manager.request(.camera)
+        provider.answers[.camera] = .notDetermined
+        manager.refresh()
+        #expect(manager.status(for: .camera) == .notDetermined)
+
+        provider.answerWhenAsked = .notGranted
+        #expect(await manager.request(.screenRecording) == .denied)
+        provider.answerWhenAsked = .granted
+        #expect(await manager.request(.screenRecording) == .granted)
+    }
+
     @Test func grantedPermissionIsNotRequestedAgain() async {
         provider.answers[.microphone] = .granted
         #expect(await makeManager().request(.microphone) == .granted)

@@ -24,7 +24,11 @@ public enum Permission: String, CaseIterable, Sendable {
 public enum PermissionStatus: Sendable {
     /// Never asked: `PermissionsManager.request(_:)` shows the system prompt.
     case notDetermined
-    /// Asked and refused, or granted once and lost. Only System Settings can change it.
+    /// Asked and refused, or granted once and lost. The user changes it in System Settings.
+    ///
+    /// For screen recording this can be out of date: macOS does not say when its permission entry was reset (for
+    /// example with `tccutil reset`), so the status stays `denied` although the system would prompt again. A fix-it
+    /// screen should therefore call `PermissionsManager.request(_:)` as well as offer System Settings.
     case denied
     case granted
 }
