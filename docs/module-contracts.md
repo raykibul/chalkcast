@@ -10,7 +10,7 @@ Because feature packages do not import each other, `SettingsStore` keeps other m
 enum Permission: CaseIterable { case screenRecording, camera, microphone }
 enum PermissionStatus { case notDetermined, denied, granted }
 @MainActor @Observable final class PermissionsManager {
-    init(provider: any PermissionProvider = SystemPermissionProvider())
+    init(provider: any PermissionProvider = SystemPermissionProvider(), defaults: UserDefaults = .standard)
     func status(for: Permission) -> PermissionStatus
     func refresh()
     func request(_: Permission) async -> PermissionStatus
@@ -19,12 +19,13 @@ enum PermissionStatus { case notDetermined, denied, granted }
 
 enum HotkeyAction: String, CaseIterable { case toggleDraw, toggleRecording, togglePause, toggleCamera, toggleWhiteboard, clearDrawings }
 @MainActor final class HotkeyManager { func setHandler(for: HotkeyAction, _: @escaping @MainActor () -> Void) }  // defaults from spec section 8
-// plus a SwiftUI recorder row usable from the settings window
+struct HotkeyRecorderRow: View { init(_: HotkeyAction, manager: HotkeyManager) }   // one settings row
 
-@MainActor @Observable final class SettingsStore { init(defaults: UserDefaults = .standard) }   // typed properties, changes apply live
+@MainActor @Observable final class SettingsStore { init(defaults: UserDefaults = .standard) }   // typed properties, changes apply live; value(_:default:) reads a raw string as another module's enum
 final class DiskSpaceMonitor { static func freeBytes(at: URL) throws -> Int64; func events(for: URL, interval: Duration) -> AsyncStream<DiskSpaceEvent> }
+enum DiskSpaceEvent { case low(freeBytes: Int64), critical(freeBytes: Int64), recovered(freeBytes: Int64) }   // critical = stop and save
 enum LaunchAtLogin      // SMAppService wrapper
-enum Diagnostics        // text for the "Copy diagnostics" button
+enum Diagnostics { static func report(since: Duration) async -> String }   // text for the "Copy diagnostics" button
 ```
 
 ## AnnotationKit
