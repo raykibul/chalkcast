@@ -7,7 +7,7 @@ import SwiftUI
 extension CameraCoordinator {
     /// Runs against generated cameras. With `--real-screen` it also takes pictures of the bubble's own window, which is
     /// the only way to see what Metal drew.
-    func runSelfTest(_ test: SelfTest, services: AppServices) async throws {
+    func selfTest(_ test: SelfTest) async throws {
         let settings = services.settings
         await test.check("finds the generated cameras") { !cameras.isEmpty }
         let photo = cameras.contains { $0.id == "photo" } ? "photo" : nil
@@ -17,8 +17,8 @@ extension CameraCoordinator {
         test.check("bubble is recorded", !services.captureExclusions.windowIDs.contains(number(of: bubble.panel)))
         await test.check("frames arrive") { pipeline.statistics.deliveredFrames > 10 }
         await testMouse(test)
-        try await picture(test, services, "bubble-circle")
-        testDragging(test, services)
+        try await picture(test, "bubble-circle")
+        testDragging(test)
 
         settings.shapeChoice = .roundedRect
         settings.sizeChoice = .large
@@ -26,7 +26,7 @@ extension CameraCoordinator {
             // Windows have whole points.
             abs(bubble.panel.frame.width - 320 * 16 / 9) < 1 && bubble.panel.frame.height == 320
         }
-        try await picture(test, services, "bubble-rectangle")
+        try await picture(test, "bubble-rectangle")
 
         if let photo {
             settings.cameraID = photo
@@ -39,14 +39,16 @@ extension CameraCoordinator {
                 return !bubble.picture.isVisible(at: CGPoint(x: 60, y: frame.height / 2))
                     && bubble.picture.isVisible(at: CGPoint(x: frame.width * 0.42, y: frame.height * 0.65))
             }
-            try await picture(test, services, "bubble-removed")
+            try await picture(test, "bubble-removed")
             settings.backgroundMode = .replace
             settings.backgroundReplacement = .builtIn(BuiltInBackground.chalkboard.rawValue)
-            try await picture(test, services, "bubble-replaced")
+            try await picture(test, "bubble-replaced")
             settings.backgroundMode = .blur
-            try await picture(test, services, "bubble-blurred")
+            try await picture(test, "bubble-blurred")
         }
-        try await testSettingsPane(test, services)
+        await testControlBar(test)
+        await testWindowsForClicks(test)
+        try await testSettingsPane(test)
 
         services.hotkeys.trigger(.toggleCamera)
         test.check("shortcut hides the bubble at once", !bubble.panel.isVisible)
@@ -58,13 +60,24 @@ extension CameraCoordinator {
 
     private func number(of window: NSWindow) -> CGWindowID { CGWindowID(max(window.windowNumber, 0)) }
 
+    /// The window of ours that a click would hit, according to the window server. Skips other apps, because several test
+    /// runs may be on the screen at once.
+    private func ownWindow(at point: CGPoint) -> NSWindow? {
+        var number = 0
+        repeat {
+            number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: number)
+            if let window = NSApp.window(withWindowNumber: number) { return window }
+        } while number > 0
+        return nil
+    }
+
     /// Asks the window server which window a click would hit. Nothing is clicked and the pointer is not moved.
     private func testMouse(_ test: SelfTest) async {
         let panel = bubble.panel
         // The real pointer is somewhere else and keeps being reported as well, so this takes a few attempts.
         func isHit(_ point: CGPoint) -> Bool {
             bubble.pointerMoved(to: point)
-            return NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == panel.windowNumber
+            return ownWindow(at: point) === panel
         }
         try? await Task.sleep(for: .milliseconds(300))
         let frame = panel.frame
@@ -75,7 +88,7 @@ extension CameraCoordinator {
         test.check("the bubble does not take the keyboard", !panel.isKeyWindow && !panel.canBecomeKey)
     }
 
-    private func testDragging(_ test: SelfTest, _ services: AppServices) {
+    private func testDragging(_ test: SelfTest) {
         guard let screen = bubble.currentDisplay?.screen else { return test.check("has a display", false) }
         let middle = CGPoint(x: bubble.panel.frame.midX, y: bubble.panel.frame.midY)
         bubble.pointerDown(at: middle)
@@ -90,14 +103,71 @@ extension CameraCoordinator {
         test.check("a corner is remembered", services.settings.bubblePlacements.first?.corner == "topLeft")
     }
 
-    private func testSettingsPane(_ test: SelfTest, _ services: AppServices) async throws {
+    private func testControlBar(_ test: SelfTest) async {
+        guard let bar = services.controlBar.panel, let content = bar.contentView else {
+            return test.check("there is a control bar", false)
+        }
+        await test.snapshot(content, as: "bar-on")
+        test.check("the bar hides the bubble", await test.click("Hide camera", in: bar) && !isOn)
+        await test.snapshot(content, as: "bar-off")
+        test.check("the bar shows the bubble", await test.click("Show camera", in: bar) && isOn)
+        await test.check("with the camera running", within: .seconds(10)) { status == .running }
+
+        test.check("the options open", await test.click("Camera options", in: bar) && bar.childWindows?.count == 1)
+        if let popup = bar.childWindows?.first, let options = popup.contentView {
+            test.check("above the bubble", popup.level > bubble.panel.level)
+            test.check("and not recorded", services.captureExclusions.windowIDs.contains(number(of: popup)))
+            test.check("without taking the keyboard", !popup.isKeyWindow)
+            services.settings.backgroundMode = .replace
+            test.check(
+                "a background is picked",
+                await test.click("Bookshelf", in: popup)
+                    && services.settings.backgroundReplacement == .builtIn("bookshelf")
+            )
+            await test.snapshot(options, as: "bar-options")
+            await test.screenshot(as: "screen-options", of: bar.screen)
+        }
+        _ = await test.click("Camera options", in: bar)
+        await test.check("a second click closes them") { bar.childWindows?.isEmpty ?? true }
+    }
+
+    /// Windows that ask something have to lie above a full-screen whiteboard.
+    private func testWindowsForClicks(_ test: SelfTest) async {
+        let annotation = services.annotation
+        services.settings.whiteboardIsWindowed = false
+        annotation.toggleWhiteboard()
+        await test.check("the whiteboard covers the screen") { annotation.whiteboard.isFullScreen }
+
+        access.show()
+        if let window = access.window {
+            let middle = CGPoint(x: window.frame.midX, y: window.frame.midY)
+            await test.check("the permission window can be clicked over the whiteboard", within: .milliseconds(900)) {
+                ownWindow(at: middle) === window
+            }
+        }
+        access.close()
+
+        chooseOwnPicture()
+        let panel = NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
+        await test.check("the picture chooser lies above the whiteboard") {
+            (panel?.level ?? .normal) > .whiteboard && annotation.mode == .pointer
+        }
+        panel?.cancel(nil)
+        await test.check("and closes") { panel?.isVisible != true }
+        if annotation.whiteboard.isVisible { annotation.toggleWhiteboard() }
+        annotation.setMode(.idle)
+    }
+
+    private func testSettingsPane(_ test: SelfTest) async throws {
         for mode in [BackgroundMode.blur, .replace] {
             services.settings.backgroundMode = mode
             try await Task.sleep(for: .milliseconds(100))
             await test.snapshot(CameraOptions(services: services), as: "options-\(mode)")
-            await test.snapshot(CameraSettingsPane(services: services).frame(width: 560), as: "settings-\(mode)")
+            await test.snapshot(
+                SettingsView.pane(CameraSettingsPane(services: services)).frame(width: 560),
+                as: "settings-\(mode)"
+            )
         }
-        await test.snapshot(CameraControls(services: services).padding(8), as: "controls")
         for status in [PermissionStatus.notDetermined, .denied] {
             await test.snapshot(
                 CameraAccessView(status: status, openSettings: {}, ask: {}, cancel: {}),
@@ -122,11 +192,14 @@ extension CameraCoordinator {
         window.isReleasedWhenClosed = false
         window.level = .floating
         window.ignoresMouseEvents = true
-        window.contentView = NSHostingView(rootView: CameraSettingsPane(services: services))
+        window.contentView = NSHostingView(
+            rootView: SettingsView.pane(CameraSettingsPane(services: services)).frame(width: 560)
+        )
+        window.setContentSize(window.contentView?.fittingSize ?? .zero)
         window.orderFrontRegardless()
         await test.check("the preview starts the camera", within: .seconds(10)) { status == .running }
         test.check("the preview does not show the bubble", !bubble.isShown)
-        try await picture(test, services, "settings-window", of: window)
+        try await picture(test, "settings-window", of: window)
         window.close()
         await test.check("closing the settings turns the camera off") { status == .off }
         turnOn()
@@ -134,9 +207,7 @@ extension CameraCoordinator {
     }
 
     /// Takes a picture of one of our windows, and of nothing else on the screen.
-    private func picture(_ test: SelfTest, _ services: AppServices, _ name: String, of window: NSWindow? = nil)
-        async throws
-    {
+    private func picture(_ test: SelfTest, _ name: String, of window: NSWindow? = nil) async throws {
         guard services.configuration.usesRealScreen else { return }
         try await Task.sleep(for: .milliseconds(700))
         let id = number(of: window ?? bubble.panel)

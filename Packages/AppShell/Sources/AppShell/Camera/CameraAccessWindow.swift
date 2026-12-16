@@ -36,10 +36,10 @@ final class CameraAccessWindow {
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
             window.isMovableByWindowBackground = true
-            window.level = .floating
             window.contentView = NSHostingView(
                 rootView: CameraAccessContent(
                     permissions: services.permissions,
+                    openSettings: { [weak self] in self?.openSettings() },
                     ask: { [weak self] in Task { await self?.ask() } },
                     cancel: { [weak self] in self?.close() }
                 )
@@ -56,6 +56,8 @@ final class CameraAccessWindow {
             }
         }
         if let window {
+            // Above a full-screen whiteboard, which stays open when drawing stops.
+            window.level = .controlBarPopup
             orderFront(window)
             if window.isVisible {
                 NSApp.activate()
@@ -79,7 +81,20 @@ final class CameraAccessWindow {
 
     /// What "Continue" does.
     func ask() async {
+        makeWayForSystem()
         if await services.permissions.request(.camera) == .granted { finish() }
+    }
+
+    /// What "Open System Settings" does.
+    func openSettings() {
+        makeWayForSystem()
+        services.permissions.openSystemSettings(for: .camera)
+    }
+
+    /// The system's question and System Settings open below our floating windows.
+    private func makeWayForSystem() {
+        window?.level = .floating
+        if services.annotation.whiteboard.isFullScreen { services.annotation.setMode(.idle) }
     }
 
     /// macOS does not say when the teacher flips the switch in System Settings.
@@ -105,13 +120,14 @@ final class CameraAccessWindow {
 /// Switches from the explanation to the way out when the teacher refuses.
 private struct CameraAccessContent: View {
     let permissions: PermissionsManager
+    let openSettings: () -> Void
     let ask: () -> Void
     let cancel: () -> Void
 
     var body: some View {
         CameraAccessView(
             status: permissions.status(for: .camera),
-            openSettings: { permissions.openSystemSettings(for: .camera) },
+            openSettings: openSettings,
             ask: ask,
             cancel: cancel
         )

@@ -4,17 +4,16 @@ import PlatformKit
 
 /// A connected display and the name under which the bubble's place on it is remembered.
 struct BubbleDisplay: Equatable {
-    var uuid: String?
+    var uuid: String
     var screen: BubbleScreen
 
     /// All displays, the one with the menu bar first.
     @MainActor static func connected() -> [BubbleDisplay] {
         NSScreen.screens.map { screen in
-            let key = NSDeviceDescriptionKey("NSScreenNumber")
-            let uuid = (screen.deviceDescription[key] as? CGDirectDisplayID)
-                .flatMap { CGDisplayCreateUUIDFromDisplayID($0)?.takeRetainedValue() }
-                .map { CFUUIDCreateString(nil, $0) as String }
-            return BubbleDisplay(uuid: uuid, screen: .init(frame: screen.frame, visibleFrame: screen.visibleFrame))
+            BubbleDisplay(
+                uuid: screen.displayUUID,
+                screen: .init(frame: screen.frame, visibleFrame: screen.visibleFrame)
+            )
         }
     }
 }
@@ -47,7 +46,6 @@ final class BubbleWindowController {
     private var interaction: Interaction?
     private var cursorIsChanged = false
     private lazy var pointer = PointerWatcher { [weak self] in self?.pointerMoved(to: $0) }
-    private var follower: Follower?
     private var screenObserver: (any NSObjectProtocol)?
     /// What the current frame was made from, to tell the teacher's changes of the settings from our own.
     private var applied: SizeChoice
@@ -86,7 +84,7 @@ final class BubbleWindowController {
         panel.contentView = content
         content.controller = self
 
-        follower = Follower { [weak self] in self?.settingsChanged() }
+        observeChanges(of: self) { $0.settingsChanged() }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
@@ -149,7 +147,7 @@ final class BubbleWindowController {
     /// The display used last, or the one with the menu bar while that is not connected.
     private func preferredDisplay(in displays: [BubbleDisplay]) -> BubbleDisplay? {
         let last = settings.bubblePlacements.first
-        return displays.first { last != nil && $0.uuid == last?.displayUUID } ?? displays.first
+        return displays.first { $0.uuid == last?.displayUUID } ?? displays.first
     }
 
     /// Puts the bubble where it was left on its display.
@@ -298,13 +296,18 @@ final class BubbleWindowController {
         default: break
         }
         interaction = nil
-        pointerMoved(to: point)
+        pointerMoved(to: point, isPressed: false)
     }
 
     /// The whole window would catch clicks, also where nothing is drawn, so it only listens while the pointer is over
-    /// the picture. During a drag nothing changes.
-    func pointerMoved(to point: CGPoint) {
+    /// the picture. During a drag nothing changes; one that began elsewhere, such as a pen stroke, has nothing to do with
+    /// the bubble.
+    func pointerMoved(to point: CGPoint, isPressed: Bool = NSEvent.pressedMouseButtons != 0) {
         guard isShown, interaction == nil else { return }
+        guard !isPressed else {
+            content.showsOutline = false
+            return
+        }
         let isOver = isPicture(at: point)
         if panel.ignoresMouseEvents == isOver { panel.ignoresMouseEvents = !isOver }
         let edges = isOver ? geometry.edges(at: point, in: panel.frame) : []
@@ -316,6 +319,8 @@ final class BubbleWindowController {
             restoreCursor()
         }
     }
+
+    var showsOutline: Bool { content.showsOutline }
 
     private func restoreCursor() {
         guard cursorIsChanged else { return }

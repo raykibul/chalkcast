@@ -14,11 +14,14 @@ private final class FakeCamera: CameraFrameSource {
 
     let id: String?
     let error: CameraSourceError?
+    /// Sent before `start` returns.
+    let earlyEvent: CameraSourceEvent?
     private let handler = Mutex<EventHandler?>(nil)
     private let pictures = SyntheticFrameSource(content: .emptyRoom, width: 160, height: 90)
 
-    init(id: String?, error: CameraSourceError?) {
+    init(id: String?, error: CameraSourceError?, earlyEvent: CameraSourceEvent?) {
         self.id = id
+        self.earlyEvent = earlyEvent
         self.error = error
     }
 
@@ -32,6 +35,11 @@ private final class FakeCamera: CameraFrameSource {
         if let error { throw error }
         handler.withLock { $0 = onEvent }
         try pictures.start(on: queue, onFrame: onFrame, onEvent: { _ in })
+        if let earlyEvent {
+            onEvent(earlyEvent)
+            // Long enough for the app to hear about it first.
+            Thread.sleep(forTimeInterval: 0.2)
+        }
     }
 
     func stop() {
@@ -49,6 +57,7 @@ private final class FakeHardware: Sendable {
             CameraDevice(id: "usb", name: "USB", kind: .external),
         ]
         var error: CameraSourceError?
+        var earlyEvent: CameraSourceEvent?
         var opened: [FakeCamera] = []
         var listener: AsyncStream<[CameraDevice]>.Continuation?
     }
@@ -79,7 +88,7 @@ private final class FakeHardware: Sendable {
             },
             makeSource: { [self] id in
                 state.withLock {
-                    let camera = FakeCamera(id: id, error: $0.error)
+                    let camera = FakeCamera(id: id, error: $0.error, earlyEvent: $0.earlyEvent)
                     $0.opened.append(camera)
                     return camera
                 }
@@ -125,7 +134,12 @@ private final class Fixture {
         )
     )
 
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    private let sandbox: Sandbox
+    var folder: URL { sandbox.folder }
+    /// Stand in for the Mac's notifications about sleep and the screen lock.
+    let workspace = NotificationCenter()
+    let session = NotificationCenter()
+    var isLocked = false
     let hardware = FakeHardware()
     let permissions: FakePermissions
     let services: AppServices
@@ -134,6 +148,7 @@ private final class Fixture {
         services: services,
         system: hardware.system(needsPermission: true),
         displays: { [unowned self] in displays },
+        sleepWatcher: SleepWatcher(workspace: workspace, session: session) { [unowned self] in isLocked },
         orderFront: { _ in }
     )
 
@@ -141,20 +156,16 @@ private final class Fixture {
     var bubble: BubbleWindowController { camera.bubble }
 
     init(permission: SystemAuthorization = .granted) throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        sandbox = try Sandbox()
         permissions = FakePermissions(camera: permission)
         services = AppServices(
-            configuration: try LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path]),
+            configuration: sandbox.configuration,
             permissionProvider: permissions
         )
         camera.start()
     }
 
-    func finish() {
-        camera.stop()
-        services.configuration.defaults.removePersistentDomain(forName: folder.appending(path: "settings").path)
-        try? FileManager.default.removeItem(at: folder)
-    }
+    func finish() { camera.stop() }
 
     func show() async {
         camera.turnOn()
@@ -176,16 +187,6 @@ private final class Fixture {
         bubble.pointerDragged(to: CGPoint(x: point.x + offset.width / 2, y: point.y + offset.height / 2))
         bubble.pointerUp(at: CGPoint(x: point.x + offset.width, y: point.y + offset.height))
     }
-}
-
-@MainActor
-private func eventually(_ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(20)
-    while !condition() {
-        if ContinuousClock.now > deadline { return false }
-        try? await Task.sleep(for: .milliseconds(5))
-    }
-    return true
 }
 
 @MainActor
@@ -271,6 +272,92 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(fixture.hardware.runningCount == 1 && fixture.bubble.isShown)
     }
 
+    @Test func theChosenCameraReplacesItsSubstituteWhenItIsConnected() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        let (builtIn, usb) = (
+            CameraDevice(id: "built-in", name: "Built-in", kind: .builtIn),
+            CameraDevice(id: "usb", name: "USB", kind: .external)
+        )
+        fixture.hardware.connect([builtIn])
+        fixture.settings.cameraID = "usb"
+        await fixture.show()
+        #expect(fixture.hardware.current?.id == nil)
+        fixture.hardware.connect([builtIn, usb])
+        #expect(await eventually { fixture.hardware.current?.id == "usb" && fixture.camera.status == .running })
+        #expect(fixture.bubble.isShown && fixture.hardware.runningCount == 1)
+
+        // Another camera coming or going leaves the chosen one alone.
+        let count = fixture.hardware.state.withLock { $0.opened.count }
+        fixture.hardware.connect([usb])
+        #expect(await eventually { fixture.camera.cameras == [usb] })
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(fixture.hardware.state.withLock { $0.opened.count } == count)
+    }
+
+    @Test func aFailureWhileStartingIsNoticed() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        fixture.hardware.state.withLock { $0.earlyEvent = .failed }
+        fixture.camera.turnOn()
+        #expect(await eventually { fixture.camera.status == .failed })
+        #expect(await eventually { fixture.hardware.runningCount == 0 })
+        #expect(!fixture.camera.isOn && !fixture.bubble.isShown)
+    }
+
+    @Test func aFailureStaysVisibleUntilTheNextAttempt() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        await fixture.show()
+        fixture.hardware.current?.send(.failed)
+        #expect(await eventually { fixture.camera.status == .failed && fixture.hardware.runningCount == 0 })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.camera.status == .failed && fixture.camera.statusDescription != nil)
+        await fixture.show()
+        #expect(fixture.camera.statusDescription == nil)
+    }
+
+    // MARK: Sleep and screen lock
+
+    @Test func lockingTheScreenTurnsTheCameraOffUntilItIsUnlocked() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        await fixture.show()
+        fixture.session.post(name: .init("com.apple.screenIsLocked"), object: nil)
+        #expect(!fixture.bubble.isShown)
+        #expect(await eventually { fixture.hardware.runningCount == 0 && fixture.camera.status == .off })
+        #expect(fixture.camera.isOn)
+        fixture.session.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+        #expect(await eventually { fixture.bubble.isShown && fixture.camera.status == .running })
+    }
+
+    @Test func afterSleepTheCameraWaitsForTheScreenToBeUnlocked() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        await fixture.show()
+        fixture.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        #expect(await eventually { fixture.hardware.runningCount == 0 })
+        let count = fixture.hardware.state.withLock { $0.opened.count }
+        fixture.isLocked = true
+        fixture.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.hardware.state.withLock { $0.opened.count } == count && !fixture.bubble.isShown)
+        fixture.session.post(name: .init("com.apple.screenIsUnlocked"), object: nil)
+        #expect(await eventually { fixture.bubble.isShown })
+    }
+
+    @Test func aBubbleThatWasOffStaysOffAfterSleep() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        fixture.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        fixture.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fixture.camera.status == .off && fixture.hardware.runningCount == 0)
+        // Should the message about unlocking ever get lost, the shortcut still works.
+        fixture.session.post(name: .init("com.apple.screenIsLocked"), object: nil)
+        await fixture.show()
+    }
+
     @Test func systemPortraitIsReported() async throws {
         let fixture = try Fixture()
         defer { fixture.finish() }
@@ -293,8 +380,10 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
         #expect(fixture.permissions.requests.isEmpty, "the explanation comes first")
         #expect(fixture.services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber)))
         #expect(fixture.services.state.annotationMode == .pointer, "drawing would catch the clicks")
+        #expect(window.level > .whiteboard)
         #expect(!fixture.camera.isOn && fixture.hardware.runningCount == 0)
         await fixture.camera.access.ask()
+        #expect(window.level < .drawingOverlay, "the system's question must not end up below it")
         #expect(fixture.permissions.requests == [.camera] && fixture.camera.access.window == nil)
         #expect(await eventually { fixture.bubble.isShown })
     }
@@ -350,6 +439,24 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
         fixture.camera.removePreview(preview)
         try await Task.sleep(for: .milliseconds(50))
         #expect(fixture.camera.status == .running, "the bubble still needs it")
+    }
+
+    @Test func thePreviewDoesNotKeepTheLastPictureWithoutACamera() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        let preview = LivePictureView(camera: fixture.camera)
+        preview.frame = CGRect(x: 0, y: 0, width: 160, height: 90)
+        preview.layoutSubtreeIfNeeded()
+        let middle = CGPoint(x: preview.picture.bounds.midX, y: preview.picture.bounds.midY)
+        let source = SyntheticFrameSource(content: .emptyRoom, width: 160, height: 90)
+        let frame = try #require(source.makeFrame(index: 0, time: .zero))
+        for status in [CameraCoordinator.Status.disconnected, .failed, .noCamera] {
+            preview.picture.display(frame)
+            preview.statusChanged(to: .running)
+            #expect(preview.picture.isVisible(at: middle))
+            preview.statusChanged(to: status)
+            #expect(!preview.picture.isVisible(at: middle))
+        }
     }
 
     @Test func effectsFollowTheSettings() async throws {
@@ -484,12 +591,21 @@ private func eventually(_ condition: () -> Bool) async -> Bool {
         bubble.pointerUp(at: CGPoint(x: frame.minX - 200, y: frame.minY + 200))
         #expect(panel.frame == frame)
     }
-}
 
-@MainActor
-@Suite struct CameraMenuTests {
-    @Test func theMenuShowsTheGlobalShortcut() throws {
-        let shortcut = try #require(HotkeyManager.inMemory().menuShortcut(for: .toggleCamera))
-        #expect(shortcut.key == "c" && shortcut.modifiers == [.option, .command])
+    @Test func aPenStrokeAcrossTheEdgeShowsNoOutline() async throws {
+        let fixture = try Fixture()
+        defer { fixture.finish() }
+        await fixture.show()
+        let bubble = fixture.bubble
+        let edge = CGPoint(x: bubble.panel.frame.minX + 3, y: bubble.panel.frame.midY)
+        #expect(await eventually { bubble.picture.isVisible(at: CGPoint(x: 110, y: 110)) })
+        bubble.pointerMoved(to: edge, isPressed: false)
+        #expect(bubble.showsOutline)
+        bubble.pointerMoved(to: edge, isPressed: true)
+        #expect(!bubble.showsOutline)
+
+        bubble.pointerMoved(to: .zero, isPressed: false)
+        bubble.pointerMoved(to: edge, isPressed: true)
+        #expect(!bubble.showsOutline && bubble.panel.ignoresMouseEvents, "the stroke goes on below the bubble")
     }
 }

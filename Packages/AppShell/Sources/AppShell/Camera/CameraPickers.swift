@@ -84,23 +84,9 @@ extension SettingsStore {
         }
     }
 
-    var replacementColor: CGColor {
-        get {
-            if case .color(let color) = backgroundReplacement { return color.cgColor }
-            return CGColor(srgbRed: 0.16, green: 0.32, blue: 0.27, alpha: 1)
-        }
-        set {
-            guard let color = NSColor(cgColor: newValue)?.usingColorSpace(.sRGB) else { return }
-            // Colors from a display with a wide gamut can lie just outside.
-            func part(_ value: CGFloat) -> Double { min(max(Double(value), 0), 1) }
-            backgroundReplacement = .color(
-                SettingsColor(
-                    red: part(color.redComponent),
-                    green: part(color.greenComponent),
-                    blue: part(color.blueComponent)
-                )
-            )
-        }
+    /// The color in use, or the one to start with.
+    var replacementColor: SettingsColor {
+        if case .color(let color) = backgroundReplacement { color } else { .init(red: 0.16, green: 0.32, blue: 0.27) }
     }
 }
 
@@ -190,13 +176,14 @@ struct ReplacementPicker: View {
                     }
                 }
                 tile("Color", isSelected: hasColor) {
-                    settings.replacementColor = settings.replacementColor
+                    settings.backgroundReplacement = .color(settings.replacementColor)
                 } content: {
-                    Color(cgColor: settings.replacementColor)
+                    Color(cgColor: settings.replacementColor.cgColor)
                 }
             }
             if hasColor {
-                ColorPicker("Background color", selection: $settings.replacementColor, supportsOpacity: false)
+                // Not a `ColorPicker`: its panel opens below the overlay and is recorded.
+                Button("Choose Color…", action: camera.chooseColor)
             }
             if camera.isOwnPictureMissing {
                 Label("That picture can’t be opened. Choose another one.", systemImage: "exclamationmark.triangle")
@@ -230,7 +217,13 @@ struct ReplacementPicker: View {
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.separator) }
                 .padding(3)
                 .overlay {
-                    if isSelected { RoundedRectangle(cornerRadius: 9).strokeBorder(.tint, lineWidth: 2) }
+                    // Not the tint, which is gray in the control bar's popup because that is never the key window.
+                    if isSelected {
+                        RoundedRectangle(cornerRadius: 9).strokeBorder(
+                            Color(nsColor: .controlAccentColor),
+                            lineWidth: 2
+                        )
+                    }
                 }
                 .contentShape(.rect)
         }

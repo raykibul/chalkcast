@@ -13,7 +13,7 @@ struct CameraSettingsPane: View {
         VStack(spacing: 0) {
             CameraPreview(services: services)
                 .frame(height: 190)
-                .padding(.horizontal, 20)
+                .padding([.top, .horizontal], 20)
             Form {
                 Section {
                     CameraPicker(camera: camera, settings: settings)
@@ -43,9 +43,7 @@ struct CameraSettingsPane: View {
                     }
                 }
             }
-            .formStyle(.grouped)
         }
-        .frame(height: 620)
     }
 }
 
@@ -59,7 +57,7 @@ struct CameraPreview: View {
     var body: some View {
         ZStack {
             backdrop
-            LivePicture(camera: camera, shape: services.settings.shapeChoice)
+            LivePicture(camera: camera, status: camera.status, shape: services.settings.shapeChoice)
                 .padding(12)
                 .accessibilityElement()
                 .accessibilityLabel("Camera preview")
@@ -135,10 +133,14 @@ struct CameraPreview: View {
 
 private struct LivePicture: NSViewRepresentable {
     let camera: CameraCoordinator
+    let status: CameraCoordinator.Status
     let shape: BubbleShape
 
     func makeNSView(context: Context) -> LivePictureView { LivePictureView(camera: camera) }
-    func updateNSView(_ view: LivePictureView, context: Context) { view.shape = shape }
+    func updateNSView(_ view: LivePictureView, context: Context) {
+        view.shape = shape
+        view.statusChanged(to: status)
+    }
     static func dismantleNSView(_ view: LivePictureView, coordinator: ()) { view.stop() }
 }
 
@@ -146,7 +148,7 @@ private struct LivePicture: NSViewRepresentable {
 /// called when the settings window closes.
 final class LivePictureView: NSView {
     private let camera: CameraCoordinator
-    private let picture = CameraBubbleView(frame: .zero)
+    let picture = CameraBubbleView(frame: .zero)
     private var observers: [any NSObjectProtocol] = []
     private(set) var isRunning = false
 
@@ -219,6 +221,14 @@ final class LivePictureView: NSView {
             camera.removePreview(self)
             picture.disconnect()
             picture.clear()
+        }
+    }
+
+    /// Without a camera the last picture would stay, as a frozen face behind the message.
+    func statusChanged(to status: CameraCoordinator.Status) {
+        switch status {
+        case .starting, .running: break
+        case .off, .disconnected, .noCamera, .failed: picture.clear()
         }
     }
 

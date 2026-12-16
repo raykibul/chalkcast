@@ -3,58 +3,40 @@ import CameraKit
 import PlatformKit
 import SwiftUI
 
-/// Camera section of the control bar: shows or hides the bubble, with the common choices in a popover.
+/// Camera section of the control bar: shows or hides the bubble, with the common choices in a popup.
 struct CameraControls: View {
     let services: AppServices
     @State private var showsOptions = false
 
-    private var camera: CameraCoordinator { services.camera }
-
     var body: some View {
-        HStack(spacing: 2) {
-            Button(action: camera.toggle) {
-                Image(systemName: icon)
-                    .font(.system(size: 16))
-                    .foregroundStyle(camera.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
-                    .frame(width: 26, height: 26)
-                    .contentShape(.rect)
-            }
-            .help(tooltip)
-            .accessibilityLabel("Camera bubble")
-            .accessibilityValue(camera.statusDescription ?? (camera.isOn ? "Shown" : "Hidden"))
-            Button {
-                showsOptions.toggle()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 26)
-                    .contentShape(.rect)
-            }
-            .help("Camera options")
-            .accessibilityLabel("Camera options")
-            .popover(isPresented: $showsOptions, arrowEdge: .bottom) {
-                CameraOptions(services: services)
-                    .excludedFromCapture(by: services.captureExclusions)
-            }
+        let camera = services.camera
+        ControlBarButton(
+            camera.isOn ? "Hide camera" : "Show camera",
+            systemImage: icon,
+            hint: services.hotkeys.shortcutDescription(for: .toggleCamera),
+            isSelected: camera.isOn,
+            action: camera.toggle
+        )
+        .accessibilityValue(camera.statusDescription ?? "")
+        ControlBarButton("Camera options", isSelected: showsOptions) {
+            showsOptions.toggle()
+        } icon: {
+            Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
         }
-        .buttonStyle(.borderless)
+        .controlBarPopup(isPresented: $showsOptions, exclusions: services.captureExclusions) {
+            CameraOptions(services: services)
+        }
     }
 
     private var icon: String {
-        switch camera.status {
+        switch services.camera.status {
         case .disconnected, .noCamera, .failed: "person.crop.circle.badge.exclamationmark"
-        default: camera.isOn ? "person.crop.circle.fill" : "person.crop.circle"
+        default: "person.crop.circle"
         }
-    }
-
-    private var tooltip: String {
-        let title = camera.isOn ? "Hide camera" : "Show camera"
-        return services.hotkeys.shortcutDescription(for: .toggleCamera).map { "\(title) (\($0))" } ?? title
     }
 }
 
-/// Content of the popover.
+/// Content of the popup.
 struct CameraOptions: View {
     let services: AppServices
 
@@ -77,8 +59,8 @@ struct CameraOptions: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .padding(16)
-        .frame(width: 300)
+        .padding(4)
+        .frame(width: 276)
     }
 
     private func group(_ title: String, @ViewBuilder content: () -> some View) -> some View {

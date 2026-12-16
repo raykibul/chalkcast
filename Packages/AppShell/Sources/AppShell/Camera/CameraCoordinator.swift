@@ -51,31 +51,41 @@ final class CameraCoordinator: FeatureCoordinator {
         orderFront: orderFront
     )
 
-    @ObservationIgnored private unowned let services: AppServices
+    @ObservationIgnored private lazy var colorPicker = CustomColorPicker(exclusions: services.captureExclusions)
+
+    @ObservationIgnored unowned let services: AppServices
     @ObservationIgnored private let system: CameraSystem
     @ObservationIgnored private let displays: @MainActor () -> [BubbleDisplay]
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
-    private struct Opened: Equatable { var cameraID: String? }
+    private struct Choice: Equatable { var cameraID: String? }
     /// The setting the running camera was opened for.
-    @ObservationIgnored private var opened: Opened?
-    /// The camera went away while it was still being started.
-    @ObservationIgnored private var isInterrupted = false
+    @ObservationIgnored private var opened: Choice?
+    /// The chosen camera was not connected, so the automatic one runs in its place.
+    @ObservationIgnored private var isSubstitute = false
+    /// The setting that failed. It is not tried again until the teacher asks for it.
+    @ObservationIgnored private var failed: Choice?
+    /// What happened to the camera while it was still being started.
+    @ObservationIgnored private var earlyEvent: CameraSourceEvent?
+    @ObservationIgnored private let sleepWatcher: SleepWatcher
     private var previews: Set<ObjectIdentifier> = []
     @ObservationIgnored private var ownPictureURL: URL?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var needsUpdate = false
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
-    @ObservationIgnored private var followers: [Follower] = []
+    /// Between `start` and `stop`. Afterwards `services` may be gone, while a task is still finishing.
+    @ObservationIgnored private var isStarted = false
 
     /// Tests pass their own cameras and displays, and an `orderFront` that keeps windows off the screen.
     init(
         services: AppServices,
         system: CameraSystem? = nil,
         displays: @escaping @MainActor () -> [BubbleDisplay] = BubbleDisplay.connected,
+        sleepWatcher: SleepWatcher = SleepWatcher(),
         orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
     ) {
         self.services = services
+        self.sleepWatcher = sleepWatcher
         let system = system ?? (services.configuration.usesRealCameraAndMicrophone ? .real : .generated)
         self.system = system
         self.displays = displays
@@ -84,6 +94,7 @@ final class CameraCoordinator: FeatureCoordinator {
     }
 
     func start() {
+        isStarted = true
         services.hotkeys.setHandler(for: .toggleCamera) { [weak self] in self?.toggle() }
         tasks = [
             Task { [weak self, system] in
@@ -101,29 +112,33 @@ final class CameraCoordinator: FeatureCoordinator {
                 }
             },
         ]
-        followers = [
-            Follower { [weak self] in self?.applyEffect() },
-            Follower { [weak self] in
-                guard let self else { return }
-                _ = (isOn, previews, needsAccess, services.settings.cameraID)
-                update()
-            },
-        ]
+        sleepWatcher.onChange = { [weak self] in
+            self?.syncBubble()
+            self?.update()
+        }
+        sleepWatcher.start()
+        observeChanges(of: self) { if $0.isStarted { $0.applyEffect() } }
+        observeChanges(of: self) {
+            guard $0.isStarted else { return }
+            _ = ($0.isOn, $0.previews, $0.needsAccess, $0.services.settings.cameraID)
+        } then: {
+            $0.update()
+        }
     }
 
     func stop() {
         for task in tasks { task.cancel() }
         tasks = []
-        followers = []
+        isStarted = false
+        sleepWatcher.stop()
         isOn = false
         bubble.hide()
         notice.hide()
         access.close()
+        colorPicker.close()
         // Quitting turns the camera off in any case; this is for the moment until then.
         update()
     }
-
-    func selfTest(_ test: SelfTest) async throws { try await runSelfTest(test, services: services) }
 
     // MARK: On and off
 
@@ -137,12 +152,13 @@ final class CameraCoordinator: FeatureCoordinator {
         guard !isOn else { return }
         services.permissions.refresh()
         if needsAccess {
-            // The drawing overlay would catch the clicks meant for the question.
-            if services.state.annotationMode == .draw { services.state.setAnnotationMode(.pointer) }
+            stopDrawing()
             access.show()
             return
         }
         access.close()
+        sleepWatcher.noticePresence()
+        failed = nil
         isOn = true
         update()
     }
@@ -155,14 +171,25 @@ final class CameraCoordinator: FeatureCoordinator {
         update()
     }
 
+    /// The drawing overlay would catch the clicks meant for a window.
+    private func stopDrawing() {
+        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
+    }
+
     var needsAccess: Bool { system.needsPermission && services.permissions.status(for: .camera) != .granted }
 
     /// Keeps the camera on for a preview that is on screen.
-    func addPreview(_ preview: AnyObject) { previews.insert(ObjectIdentifier(preview)) }
+    func addPreview(_ preview: AnyObject) {
+        failed = nil
+        previews.insert(ObjectIdentifier(preview))
+    }
     func removePreview(_ preview: AnyObject) { previews.remove(ObjectIdentifier(preview)) }
 
     /// After `Status.failed`.
-    func retry() { update() }
+    func retry() {
+        failed = nil
+        update()
+    }
 
     // MARK: Running the camera
 
@@ -181,18 +208,26 @@ final class CameraCoordinator: FeatureCoordinator {
     }
 
     private func updateOnce() async {
-        guard isOn || (!previews.isEmpty && !needsAccess) else {
+        guard isStarted else { return await pipeline.stop() }
+        let choice = Choice(cameraID: services.settings.cameraID)
+        if failed == choice {
+            // Stays visible as failed, also after the bubble is gone.
+            await pipeline.stop()
+            isSystemPortraitActive = false
+            return
+        }
+        guard !sleepWatcher.isAway, isOn || (!previews.isEmpty && !needsAccess) else {
+            opened = nil
+            failed = nil
             if status != .off {
                 await pipeline.stop()
-                opened = nil
                 isSystemPortraitActive = false
                 status = .off
             }
             syncBubble()
             return
         }
-        let choice = Opened(cameraID: services.settings.cameraID)
-        if opened == choice {
+        if opened == choice, !(isSubstitute && isConnected(choice)) {
             syncBubble()
             return
         }
@@ -204,13 +239,14 @@ final class CameraCoordinator: FeatureCoordinator {
         do {
             guard !cameras.isEmpty else { throw CameraSourceError.cameraNotFound }
             // A camera that stayed at school should not mean no camera at home.
-            let isConnected = cameras.contains { $0.id == choice.cameraID }
-            try await pipeline.setSource(system.makeSource(isConnected ? choice.cameraID : nil))
-            isInterrupted = false
+            isSubstitute = choice.cameraID != nil && !isConnected(choice)
+            try await pipeline.setSource(system.makeSource(isSubstitute ? nil : choice.cameraID))
+            earlyEvent = nil
             try await pipeline.start()
             opened = choice
             isSystemPortraitActive = pipeline.isSystemPortraitActive
-            status = isInterrupted ? .disconnected : .running
+            status = .running
+            if let earlyEvent { handle(earlyEvent) }
         } catch CameraSourceError.cameraNotFound {
             status = .noCamera
             if isOn && !hadNoCamera {
@@ -218,20 +254,24 @@ final class CameraCoordinator: FeatureCoordinator {
             }
         } catch CameraSourceError.notAuthorized {
             status = .off
+            guard isStarted else { return }
             services.permissions.refresh()
             if isOn {
                 isOn = false
                 access.show()
             }
         } catch {
-            fail()
+            fail(choice)
         }
         syncBubble()
     }
 
+    private func isConnected(_ choice: Choice) -> Bool { cameras.contains { $0.id == choice.cameraID } }
+
     private func camerasChanged(to cameras: [CameraDevice]) {
         self.cameras = cameras
-        if status == .noCamera, !cameras.isEmpty { update() }
+        // The first camera at all, or the chosen one in place of its substitute.
+        if (status == .noCamera && !cameras.isEmpty) || isSubstitute { update() }
     }
 
     private func handle(_ event: CameraSourceEvent) {
@@ -239,27 +279,36 @@ final class CameraCoordinator: FeatureCoordinator {
         switch event {
         case .systemPortraitChanged: break
         case .disconnected:
-            isInterrupted = true
-            guard opened != nil else { return }
+            guard opened != nil else {
+                earlyEvent = event
+                return
+            }
             status = .disconnected
             if isOn {
                 show(.init("Camera disconnected. The bubble returns when you reconnect it.", icon: "video.slash"))
             }
         case .reconnected:
-            isInterrupted = false
-            guard opened != nil else { return }
+            guard opened != nil else {
+                earlyEvent = nil
+                return
+            }
             status = .running
             notice.hide()
         case .failed:
-            guard opened != nil else { return }
-            opened = nil
-            fail()
+            guard let opened else {
+                earlyEvent = event
+                return
+            }
+            self.opened = nil
+            fail(opened)
+            update()
         }
         syncBubble()
     }
 
-    private func fail() {
+    private func fail(_ choice: Choice) {
         log.error("The camera failed")
+        failed = choice
         status = .failed
         guard isOn else { return }
         isOn = false
@@ -270,7 +319,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func syncBubble() {
         // While another camera opens, the bubble stays where it is.
-        let isShown = isOn && (status == .running || (status == .starting && bubble.isShown))
+        let isShown = isOn && !sleepWatcher.isAway && (status == .running || (status == .starting && bubble.isShown))
         if isShown { bubble.show(pipeline) } else { bubble.hide() }
     }
 
@@ -339,6 +388,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     /// Lets the teacher pick a picture file as background.
     func chooseOwnPicture() {
+        stopDrawing()
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = "Choose a picture to show behind you."
@@ -349,7 +399,16 @@ final class CameraCoordinator: FeatureCoordinator {
             guard response == .OK, let url = panel.url else { return }
             Task { await self?.useOwnPicture(url) }
         }
+        // Above a full-screen whiteboard. Opening the panel sets a level of its own.
+        panel.level = .controlBarPopup
         services.captureExclusions.add(panel)
+    }
+
+    /// Lets the teacher pick the color behind them.
+    func chooseColor() {
+        colorPicker.show(services.settings.replacementColor) { [weak self] in
+            self?.services.settings.backgroundReplacement = .color($0)
+        }
     }
 
     /// Keeps a copy of the picture and shows it behind the teacher.
@@ -362,22 +421,5 @@ final class CameraCoordinator: FeatureCoordinator {
         }
         services.settings.backgroundReplacement = .image(copy)
         services.settings.backgroundMode = .replace
-    }
-}
-
-/// Runs a closure now and again after anything observable it read has changed, until it is released.
-@MainActor
-final class Follower {
-    private let apply: @MainActor () -> Void
-
-    init(_ apply: @escaping @MainActor () -> Void) {
-        self.apply = apply
-        run()
-    }
-
-    private func run() {
-        withObservationTracking(apply) { [weak self] in
-            Task { @MainActor in self?.run() }
-        }
     }
 }
