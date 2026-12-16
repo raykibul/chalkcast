@@ -110,10 +110,22 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.whiteboardColor, \.whiteboardColor) }
     }
 
-    /// Raw value of AnnotationKit's board pattern: none, grid, lines or dots.
+    /// Raw value of AnnotationKit's board pattern. The default, none, is no such value and means plain.
     public var whiteboardPattern: String {
         get { read(SettingKeys.whiteboardPattern, \.whiteboardPattern) }
         set { store(newValue, SettingKeys.whiteboardPattern, \.whiteboardPattern) }
+    }
+
+    /// Whether the whiteboard opens in a window instead of filling the screen.
+    public var whiteboardIsWindowed: Bool {
+        get { read(SettingKeys.whiteboardIsWindowed, \.whiteboardIsWindowed) }
+        set { store(newValue, SettingKeys.whiteboardIsWindowed, \.whiteboardIsWindowed) }
+    }
+
+    /// Where the whiteboard window was left, in global AppKit coordinates. May no longer fit any display.
+    public var whiteboardWindowFrame: CGRect? {
+        get { read(SettingKeys.whiteboardWindowFrame, \.whiteboardWindowFrame) }
+        set { store(newValue, SettingKeys.whiteboardWindowFrame, \.whiteboardWindowFrame) }
     }
 
     // MARK: Recording
@@ -243,6 +255,18 @@ public final class SettingsStore {
     public var libraryFolder: URL {
         get { read(SettingKeys.libraryFolder, \.libraryFolder) }
         set { store(newValue, SettingKeys.libraryFolder, \.libraryFolder) }
+    }
+
+    /// Whether the floating control bar is shown.
+    public var showsControlBar: Bool {
+        get { read(SettingKeys.showsControlBar, \.showsControlBar) }
+        set { store(newValue, SettingKeys.showsControlBar, \.showsControlBar) }
+    }
+
+    /// Where the control bar was left; nil = bottom center of the main display.
+    public var controlBarPosition: WindowPosition? {
+        get { read(SettingKeys.controlBarPosition, \.controlBarPosition) }
+        set { store(newValue, SettingKeys.controlBarPosition, \.controlBarPosition) }
     }
 
     /// Whether the app has a Dock icon. The shell applies it with `NSApp.setActivationPolicy`.

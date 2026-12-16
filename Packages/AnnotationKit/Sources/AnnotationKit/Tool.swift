@@ -28,16 +28,14 @@ public enum Tool: String, CaseIterable, Codable, Sendable {
 public enum WidthPreset: String, CaseIterable, Codable, Sendable {
     case thin, medium, thick, extraThick
 
-    /// Line width in points for a kind of figure. A highlighter covers a line of text, so it is much wider.
-    public func width(for kind: Figure.Kind) -> Double {
-        let base: Double =
-            switch self {
-            case .thin: 2
-            case .medium: 4
-            case .thick: 8
-            case .extraThick: 14
-            }
-        return kind == .highlighter ? 4 + base * 4 : base
+    /// Line width in points, unless `ToolController.presetWidths` says otherwise.
+    public var defaultWidth: Double {
+        switch self {
+        case .thin: 2
+        case .medium: 4
+        case .thick: 8
+        case .extraThick: 14
+        }
     }
 
     var wider: WidthPreset { stepped(by: 1) }

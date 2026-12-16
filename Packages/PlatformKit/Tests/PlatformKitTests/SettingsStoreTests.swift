@@ -13,11 +13,12 @@ struct SettingsStoreTests {
 
     private let allKeys = [
         "palette", "customColor", "colorSelection", "widthPresets", "widthIndex", "currentTool", "laserDuration",
-        "fadePenDuration", "whiteboardColor", "whiteboardPattern", "countdown", "qualityPreset", "videoCodec",
+        "fadePenDuration", "whiteboardColor", "whiteboardPattern", "whiteboardIsWindowed", "whiteboardWindowFrame",
+        "countdown", "qualityPreset", "videoCodec",
         "showsCursor", "highlightsClicks", "recordsSystemAudio", "recordsMicrophone", "microphoneID",
         "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
         "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePlacements", "mirrorsCamera", "libraryFolder",
-        "showsInDock", "hasCompletedOnboarding",
+        "showsControlBar", "controlBarPosition", "showsInDock", "hasCompletedOnboarding",
     ]
 
     private func expectDefaults(_ store: SettingsStore) {
@@ -51,8 +52,21 @@ struct SettingsStoreTests {
         #expect(store.bubblePlacements.isEmpty)
         #expect(!store.mirrorsCamera)
         #expect(store.libraryFolder.path(percentEncoded: false).hasSuffix("/Movies/Chalkcast/"))
+        #expect(!store.whiteboardIsWindowed)
+        #expect(store.whiteboardWindowFrame == nil)
+        #expect(store.showsControlBar)
+        #expect(store.controlBarPosition == nil)
         #expect(!store.showsInDock)
         #expect(!store.hasCompletedOnboarding)
+    }
+
+    @Test func windowPlacesAreKept() {
+        let store = SettingsStore(defaults: defaults)
+        store.whiteboardWindowFrame = CGRect(x: -300, y: 20, width: 800, height: 600)
+        store.controlBarPosition = WindowPosition(displayUUID: "A", center: CGPoint(x: 1.5, y: 0.25))
+        let next = SettingsStore(defaults: defaults)
+        #expect(next.whiteboardWindowFrame == CGRect(x: -300, y: 20, width: 800, height: 600))
+        #expect(next.controlBarPosition == WindowPosition(displayUUID: "A", center: CGPoint(x: 1, y: 0.25)))
     }
 
     @Test func emptyDefaultsGiveTheSpecsDefaults() {
