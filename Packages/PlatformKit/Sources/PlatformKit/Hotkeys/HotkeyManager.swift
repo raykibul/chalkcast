@@ -22,6 +22,12 @@ public final class HotkeyManager {
     /// `trigger(_:)` in place of key presses.
     public static func inMemory() -> HotkeyManager { HotkeyManager(backend: InMemoryHotkeyBackend()) }
 
+    /// Like `inMemory()`, on a Mac where macOS uses the default shortcuts of these actions itself.
+    public static func inMemory(clashingWith actions: [HotkeyAction]) -> HotkeyManager {
+        let shortcuts = Set(actions.map(\.defaultShortcut))
+        return HotkeyManager(backend: InMemoryHotkeyBackend()) { shortcuts }
+    }
+
     init(
         backend: any HotkeyBackend,
         systemShortcuts: @escaping @MainActor () -> Set<KeyboardShortcuts.Shortcut> = SystemShortcuts.enabled
@@ -61,6 +67,26 @@ public final class HotkeyManager {
     /// arrive here, or do both. The user can turn the shortcut off in System Settings.
     public func isUsedBySystem(_ action: HotkeyAction) -> Bool {
         shortcuts[action].map(systemShortcuts.contains) ?? false
+    }
+
+    /// For an action whose shortcut macOS uses itself: the same one with Control added, as text such as "⌃⌥⌘D". Nil if
+    /// there is no clash, or that one is taken, too.
+    public func alternativeDescription(for action: HotkeyAction) -> String? {
+        alternative(for: action).map { "\($0)" }
+    }
+
+    /// Switches to the shortcut that `alternativeDescription(for:)` describes.
+    public func useAlternative(for action: HotkeyAction) {
+        guard let shortcut = alternative(for: action) else { return }
+        backend.setShortcut(shortcut, for: action)
+        reload()
+    }
+
+    private func alternative(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? {
+        guard isUsedBySystem(action), let shortcut = shortcuts[action], let key = shortcut.key else { return nil }
+        let other = KeyboardShortcuts.Shortcut(key, modifiers: shortcut.modifiers.union(.control))
+        guard other != shortcut, !systemShortcuts.contains(other), !shortcuts.values.contains(other) else { return nil }
+        return other
     }
 
     /// Reads the system's shortcuts again. Call it when showing the shortcut settings.

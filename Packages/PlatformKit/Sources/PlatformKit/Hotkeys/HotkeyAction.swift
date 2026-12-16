@@ -14,7 +14,7 @@ public enum HotkeyAction: String, CaseIterable, Sendable, Identifiable {
     /// Label for the settings window.
     public var title: String {
         switch self {
-        case .toggleDraw: "Toggle draw / pointer mode"
+        case .toggleDraw: "Start / stop drawing"
         case .toggleRecording: "Start / stop recording"
         case .togglePause: "Pause / resume recording"
         case .toggleCamera: "Show / hide camera bubble"
