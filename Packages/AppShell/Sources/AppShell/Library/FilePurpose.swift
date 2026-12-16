@@ -26,7 +26,8 @@ enum FilePurpose {
     var nextStep: String? { self == .dragging ? "Then drag it again." : nil }
 }
 
-/// Recordings keep microphone and system sound in separate tracks.
+/// Files in which microphone and system sound are separate tracks: recordings of older versions, and those whose sounds
+/// could not be mixed.
 enum SeparateSound {
     /// How many of the movies have more than one audio track.
     @concurrent

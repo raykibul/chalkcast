@@ -399,7 +399,7 @@ extension SelfTest {
 }
 
 extension NSView {
-    fileprivate func firstDescendant<Found: NSView>(_ type: Found.Type) -> Found? {
+    func firstDescendant<Found: NSView>(_ type: Found.Type) -> Found? {
         for view in subviews {
             if let found = view as? Found ?? view.firstDescendant(type) { return found }
         }
