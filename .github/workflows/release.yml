@@ -2,6 +2,11 @@ name: Release
 # Manual only: macOS runners use private-repo minutes at a 10x rate. Publishes nothing; see docs/releasing.md.
 on:
   workflow_dispatch:
+    inputs:
+      without_updates:
+        description: Build although the app has no feed for updates
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency: release
@@ -33,8 +38,10 @@ jobs:
           rm "$RUNNER_TEMP/certificate.p12"
       - run: make lint
       - run: make test
+      - run: make test-scripts
       - name: Build, notarize and check the DMG
         env:
+          UPDATES: ${{ inputs.without_updates && 'off' || '' }}
           NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}

@@ -2,7 +2,7 @@ PACKAGES := PlatformKit AnnotationKit AnnotationRender CaptureKit CameraKit Libr
 CONFIG ?= Debug
 APP := build/Build/Products/$(CONFIG)/Chalkcast.app
 
-.PHONY: project build test lint format run clean icon release dmg verify-dmg notarize
+.PHONY: project build test lint format run clean icon release dmg verify-dmg notarize test-scripts
 
 project:
 	xcodegen generate --quiet
@@ -16,6 +16,9 @@ build: project
 # make test PACKAGES=CaptureKit
 test:
 	@set -e; for p in $(PACKAGES); do echo "== $$p"; swift test --package-path Packages/$$p -Xswiftc -warnings-as-errors; done
+
+test-scripts:
+	scripts/test-check-updates.sh
 
 lint:
 	xcrun swift-format lint --strict --recursive --configuration .swift-format App scripts Packages/*/Sources Packages/*/Tests Packages/*/Package.swift
@@ -42,7 +45,8 @@ dmg: release
 verify-dmg: dmg
 	scripts/verify-dmg.sh "$$(ls -t build/Chalkcast-*.dmg | head -1)"
 
-# The DMG that people download. Needs a Developer ID certificate; see docs/releasing.md.
+# The DMG that people download. Needs a Developer ID certificate, and a feed for updates unless UPDATES=off; see
+# docs/releasing.md.
 notarize:
 	scripts/notarize.sh
 

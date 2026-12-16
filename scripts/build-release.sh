@@ -9,9 +9,12 @@ cd "$(dirname "$0")/.."
 kind=${1:-development}
 archive=build/Chalkcast.xcarchive
 app=build/release/Chalkcast.app
-settings=()
+team=$(sed -n 's/^ *DEVELOPMENT_TEAM: *//p' project.yml)
+# Settings given here reach the targets of packages too, and an identity without a team stops their signing. Both kinds
+# of build go the same way, so "make dmg" shows it if this breaks.
+settings=("DEVELOPMENT_TEAM=$team")
 case $kind in
-development) ;;
+development) settings+=("CODE_SIGN_IDENTITY=Apple Development") ;;
 distribution)
     scripts/check-developer-id.sh
     settings+=("CODE_SIGN_IDENTITY=Developer ID Application" "OTHER_CODE_SIGN_FLAGS=--timestamp")
@@ -20,9 +23,11 @@ distribution)
 esac
 
 xcodegen generate --quiet
+# Also checked in the finished app, but better now than after the build.
+if [[ $kind == distribution ]]; then scripts/check-updates.sh App/Info.plist; fi
 rm -rf "$archive" build/release
 xcodebuild -project Chalkcast.xcodeproj -scheme Chalkcast -configuration Release -archivePath "$archive" \
-    -derivedDataPath build -destination 'generic/platform=macOS' -quiet ${settings[@]+"${settings[@]}"} archive
+    -derivedDataPath build -destination 'generic/platform=macOS' -quiet "${settings[@]}" archive
 mkdir -p build/release
 ditto "$archive/Products/Applications/Chalkcast.app" "$app"
 

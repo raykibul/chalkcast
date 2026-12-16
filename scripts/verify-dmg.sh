@@ -37,3 +37,7 @@ if [[ "$(plutil -extract passed raw "$report")" != true ]]; then
     exit 1
 fi
 echo "A copy of the app started and passed its self-test"
+skipped=$(plutil -extract contents.skipped raw "$report")
+for ((i = 0; i < skipped; i++)); do
+    echo "Skipped: $(plutil -extract "contents.skipped.$i.name" raw "$report") ($(plutil -extract "contents.skipped.$i.reason" raw "$report"))"
+done

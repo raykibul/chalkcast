@@ -46,7 +46,7 @@ Store the exported file in a password manager and delete it from the disk. Never
 
 In `project.yml` set `SUFeedURL` (must start with `https://`) and `SUPublicEDKey`, then run `make project` and commit `project.yml` and `App/Info.plist`. "Check for Updates…" appears in the menu and a switch in Settings > General. While either value is missing or malformed there is no updater, no menu item and no network access. In a sandbox there never is.
 
-Do this before the first public version: copies without a feed cannot learn about newer ones.
+Do this before the first public version: copies without a feed cannot learn about newer ones. `make notarize` therefore stops if one of the values is missing or malformed. To publish without updates on purpose, run `make notarize UPDATES=off`.
 
 ## Every release
 

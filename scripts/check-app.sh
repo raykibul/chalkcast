@@ -20,3 +20,7 @@ for name in device.camera device.audio-input; do
     grep -q "com.apple.security.$name" <<<"$entitlements" || fail "the entitlement $name is missing"
 done
 if grep -q get-task-allow <<<"$entitlements"; then fail "debuggers may attach, which notarization refuses"; fi
+# Only these get published.
+if codesign -dvv "$app" 2>&1 | grep -q '^Authority=Developer ID Application:'; then
+    "$(dirname "$0")/check-updates.sh" "$app/Contents/Info.plist"
+fi
