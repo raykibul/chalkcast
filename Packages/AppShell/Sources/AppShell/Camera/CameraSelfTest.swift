@@ -74,7 +74,10 @@ extension CameraCoordinator {
     /// Asks the window server which window a click would hit. Nothing is clicked and the pointer is not moved.
     private func testMouse(_ test: SelfTest) async {
         let panel = bubble.panel
-        // The real pointer is somewhere else and keeps being reported as well, so this takes a few attempts.
+        // The real pointer is somewhere else. Each report of it would take back what is set here.
+        bubble.followsPointer = false
+        defer { bubble.followsPointer = true }
+        // The window server may learn of a change a moment later.
         func isHit(_ point: CGPoint) -> Bool {
             bubble.pointerMoved(to: point)
             return ownWindow(at: point) === panel
