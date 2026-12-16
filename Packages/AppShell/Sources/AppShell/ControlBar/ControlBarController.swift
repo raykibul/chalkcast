@@ -202,7 +202,7 @@ final class ControlBarController: FeatureCoordinator {
             colors.isVisible && colors.level > .drawingOverlay
                 && exclusions.windowIDs.contains(CGWindowID(colors.windowNumber))
         )
-        colors.close()
+        testColorPanel(test, colors)
 
         await testSettings(test)
         await test.snapshot(SettingsTestPane(content: GeneralSettingsPane(services: services)), as: "settings-general")
@@ -211,6 +211,36 @@ final class ControlBarController: FeatureCoordinator {
             SettingsTestPane(content: ShortcutsSettingsPane(services: services)),
             as: "settings-shortcuts"
         )
+    }
+
+    /// The app has one color panel for the custom color and every color well.
+    private func testColorPanel(_ test: SelfTest, _ panel: NSColorPanel) {
+        let settings = services.settings
+        panel.color = .systemGreen
+        let custom = settings.customColor
+        test.check(
+            "the panel picks the custom color",
+            custom == NSColor.systemGreen.usingColorSpace(.sRGB).map(SettingsColor.init)
+        )
+
+        let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let well = NSColorWell(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+        well.color = .systemRed
+        window.contentView?.addSubview(well)
+        well.activate(true)
+        panel.color = .systemBlue
+        test.check("a color well takes the panel over", well.color == .systemBlue && settings.customColor == custom)
+        test.check("with the settings it expects", panel.isContinuous && panel.hidesOnDeactivate)
+
+        services.annotation.showColorPicker()
+        panel.color = .systemOrange
+        test.check("the custom color takes it back", well.color == .systemBlue && settings.customColor != custom)
+        let last = settings.customColor
+        panel.close()
+        panel.color = .systemPink
+        test.check("a closed panel picks nothing", settings.customColor == last && panel.isContinuous)
+        window.close()
     }
 
     private func testSettings(_ test: SelfTest) async {
@@ -226,6 +256,9 @@ final class ControlBarController: FeatureCoordinator {
             test.check("the app menu has settings", false)
             return
         }
+        let annotation = services.annotation
+        if !annotation.whiteboard.isVisible { annotation.toggleWhiteboard() }
+        test.check("a whiteboard covers the screen", annotation.whiteboard.isFullScreen)
         let before = Set(NSApp.windows.map(ObjectIdentifier.init))
         menu.performActionForItem(at: index)
         func opened() -> NSWindow? {
@@ -235,11 +268,16 @@ final class ControlBarController: FeatureCoordinator {
         }
         await test.check("the settings window opens") { opened() != nil }
         guard let window = opened() else { return }
+        test.check("nothing covers it", !annotation.whiteboard.isVisible && annotation.mode != .draw)
         await test.check("it is left out of recordings") {
             services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
         }
         try? await Task.sleep(for: .milliseconds(500))
         await test.screenshot(as: "screen-settings", of: window.screen)
+        LibraryFolderPanel.show(services, on: window) { _ in }
+        await test.check("the folder is chosen in a sheet") { window.attachedSheet is NSOpenPanel }
+        (window.attachedSheet as? NSOpenPanel)?.cancel(nil)
+        await test.check("the sheet closes") { window.attachedSheet == nil }
         window.close()
     }
 

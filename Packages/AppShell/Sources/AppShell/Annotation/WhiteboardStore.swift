@@ -7,6 +7,7 @@ final class WhiteboardStore {
     private let file: URL
     private let delay: Duration
     private var document: WhiteboardDocument?
+    /// What is on disk.
     private var savedVersion: Version?
     private var scheduled: Task<Void, Never>?
     private var writing: Task<Void, Never>?
@@ -71,22 +72,31 @@ final class WhiteboardStore {
         scheduled?.cancel()
         scheduled = nil
         guard let document, hasChanges else { return }
-        savedVersion = Version(document)
+        let version = Version(document)
         let snapshot = document.snapshot
-        writing = Task.detached(priority: .utility) { [file, previous = writing] in
+        writing = Task { [file, previous = writing] in
             await previous?.value
-            do {
-                let folder = file.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try snapshot.jsonData().write(to: file, options: .atomic)
-            } catch {
-                log.error("Cannot save the whiteboard")
-            }
+            // After a failure the next change or `finish()` tries again.
+            if await Self.write(snapshot, to: file) { savedVersion = version }
         }
     }
 
-    /// Saves now and waits until everything is on disk.
+    @concurrent
+    private nonisolated static func write(_ snapshot: WhiteboardDocument.Snapshot, to file: URL) async -> Bool {
+        do {
+            let folder = file.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try snapshot.jsonData().write(to: file, options: .atomic)
+            return true
+        } catch {
+            log.error("Cannot save the whiteboard")
+            return false
+        }
+    }
+
+    /// Saves now, also what could not be saved before, and waits until it is on disk.
     func finish() async {
+        await writing?.value
         save()
         await writing?.value
     }

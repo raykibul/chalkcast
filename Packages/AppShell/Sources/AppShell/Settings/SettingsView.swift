@@ -30,8 +30,7 @@ struct SettingsButton: View {
 
     var body: some View {
         Button("Settings…") {
-            // The overlay would catch every click on the window.
-            if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
+            services.annotation.uncoverWindows()
             NSApp.activate()
             openSettings()
         }
