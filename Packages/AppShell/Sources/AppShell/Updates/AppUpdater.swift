@@ -7,6 +7,8 @@ public protocol AppUpdater: AnyObject {
     func start(delegate: any AppUpdaterDelegate) throws
     /// Checks now and shows the result, or brings an update found earlier to the front.
     func checkForUpdates()
+    /// Checks now like the regular background checks do, without showing anything.
+    func checkInBackground()
     var checksAutomatically: Bool { get set }
 }
 
@@ -14,6 +16,8 @@ public protocol AppUpdater: AnyObject {
 public protocol AppUpdaterDelegate: AnyObject {
     /// False while a lesson is being recorded: nothing may open then.
     var allowsUpdateChecks: Bool { get }
+    /// A background check was due but not allowed. The framework would only try again a day later.
+    func updateCheckWasPutOff()
     /// A background check found this version. Nothing is shown until the user asks; nil when there is nothing to show any more.
     func updateFound(version: String?)
 }

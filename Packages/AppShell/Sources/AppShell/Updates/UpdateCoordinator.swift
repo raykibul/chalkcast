@@ -20,6 +20,8 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
     }
 
     private var updater: (any AppUpdater)?
+    private var isCheckPutOff = false
+    @ObservationIgnored private let retryDelay: Duration
     @ObservationIgnored private unowned let services: AppServices
     @ObservationIgnored private let isSandboxed: Bool
     @ObservationIgnored private let infoDictionary: [String: Any]?
@@ -30,11 +32,13 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
         services: AppServices,
         isSandboxed: Bool,
         infoDictionary: [String: Any]? = Bundle.main.infoDictionary,
+        retryDelay: Duration = .seconds(5),
         makeUpdater: (@MainActor () -> any AppUpdater)?
     ) {
         self.services = services
         self.isSandboxed = isSandboxed
         self.infoDictionary = infoDictionary
+        self.retryDelay = retryDelay
         self.makeUpdater = makeUpdater
     }
 
@@ -45,6 +49,9 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
         do {
             try updater.start(delegate: self)
             self.updater = updater
+            observeChanges(of: self) {
+                if $0.isCheckPutOff, $0.allowsUpdateChecks { $0.retrySoon() }
+            }
         } catch {
             log.error("Updater did not start: \(error, privacy: .public)")
         }
@@ -57,6 +64,19 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
         services.annotation.uncoverWindows()
         NSApp.activate()
         updater.checkForUpdates()
+    }
+
+    func updateCheckWasPutOff() { isCheckPutOff = true }
+
+    /// Saving has just ended, and the updater may still be busy with the check it gave up.
+    private func retrySoon() {
+        Task { [weak self, retryDelay] in
+            try? await Task.sleep(for: retryDelay)
+            // After the next recording, if that has started meanwhile.
+            guard let self, isCheckPutOff, allowsUpdateChecks else { return }
+            isCheckPutOff = false
+            if checksAutomatically { updater?.checkInBackground() }
+        }
     }
 
     func updateFound(version: String?) { foundVersion = version }

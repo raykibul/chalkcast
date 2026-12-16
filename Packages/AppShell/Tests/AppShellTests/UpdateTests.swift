@@ -20,6 +20,8 @@ import Testing
             self.delegate = delegate
         }
         func checkForUpdates() { checks += 1 }
+        private(set) var backgroundChecks = 0
+        func checkInBackground() { backgroundChecks += 1 }
     }
 
     private let sandbox: Sandbox
@@ -32,7 +34,12 @@ import Testing
 
     /// As in a normal launch. The settings behind it stay in the sandbox.
     private func start(_ updater: FakeUpdater) -> UpdateCoordinator {
-        let updates = UpdateCoordinator(services: services, isSandboxed: false, infoDictionary: Self.configured) {
+        let updates = UpdateCoordinator(
+            services: services,
+            isSandboxed: false,
+            infoDictionary: Self.configured,
+            retryDelay: .milliseconds(50)
+        ) {
             updater
         }
         updates.start()
@@ -96,6 +103,49 @@ import Testing
         #expect(updater.checks == 0)
         services.state.transitionRecording(to: .notRecording)
         #expect(updater.delegate?.allowsUpdateChecks == true)
+    }
+
+    @Test func checkPutOffByARecordingIsMadeUpForOnce() async {
+        let updater = FakeUpdater()
+        let updates = start(updater)
+        services.state.transitionRecording(to: .preparing)
+        updater.delegate?.updateCheckWasPutOff()
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(updater.backgroundChecks == 0)
+
+        services.state.transitionRecording(to: .notRecording)
+        #expect(await eventually { updater.backgroundChecks == 1 })
+        services.state.transitionRecording(to: .preparing)
+        services.state.transitionRecording(to: .notRecording)
+        try? await Task.sleep(for: .milliseconds(150))
+        #expect(updater.backgroundChecks == 1)
+        withExtendedLifetime(updates) {}
+    }
+
+    @Test func checkPutOffWaitsForTheNextRecordingToo() async {
+        let updater = FakeUpdater()
+        let updates = start(updater)
+        services.state.transitionRecording(to: .preparing)
+        updater.delegate?.updateCheckWasPutOff()
+        services.state.transitionRecording(to: .notRecording)
+        try? await Task.sleep(for: .milliseconds(10))
+        services.state.transitionRecording(to: .preparing)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(updater.backgroundChecks == 0)
+        services.state.transitionRecording(to: .notRecording)
+        #expect(await eventually { updater.backgroundChecks == 1 })
+        withExtendedLifetime(updates) {}
+    }
+
+    @Test func checkPutOffIsDroppedWhenChecksAreTurnedOff() async {
+        let updater = FakeUpdater()
+        let updates = start(updater)
+        services.state.transitionRecording(to: .preparing)
+        updater.delegate?.updateCheckWasPutOff()
+        updates.checksAutomatically = false
+        services.state.transitionRecording(to: .notRecording)
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(updater.backgroundChecks == 0)
     }
 
     @Test func noticesAreSplitByProject() {

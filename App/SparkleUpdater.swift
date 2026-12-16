@@ -20,6 +20,8 @@ final class SparkleUpdater: NSObject, AppUpdater {
 
     func checkForUpdates() { controller.updater.checkForUpdates() }
 
+    func checkInBackground() { controller.updater.checkForUpdatesInBackground() }
+
     var checksAutomatically: Bool {
         get { controller.updater.automaticallyChecksForUpdates }
         set { controller.updater.automaticallyChecksForUpdates = newValue }
@@ -29,6 +31,7 @@ final class SparkleUpdater: NSObject, AppUpdater {
 extension SparkleUpdater: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         guard delegate?.allowsUpdateChecks == true else {
+            if updateCheck == .updatesInBackground { delegate?.updateCheckWasPutOff() }
             throw CocoaError(
                 .userCancelled,
                 userInfo: [NSLocalizedDescriptionKey: "Chalkcast does not check for updates while recording."]
