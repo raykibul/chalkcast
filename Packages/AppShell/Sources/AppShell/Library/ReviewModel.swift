@@ -131,12 +131,22 @@ final class ReviewModel {
                 let times = (0..<frameCount).map {
                     CMTime(seconds: (Double($0) + 0.5) * step, preferredTimescale: 600)
                 }
+                var failed: [Int] = []
                 for await result in generator.images(for: times) {
                     guard !Task.isCancelled else { break }
-                    guard let image = try? result.image, let index = times.firstIndex(of: result.requestedTime) else {
-                        continue
+                    guard let index = times.firstIndex(of: result.requestedTime) else { continue }
+                    if let image = try? result.image {
+                        continuation.yield(Frame(id: index, image: image))
+                    } else {
+                        failed.append(index)
                     }
-                    continuation.yield(Frame(id: index, image: image))
+                }
+                // Where nothing moved, several tiles share a frame, and reading them together sometimes fails with "cannot
+                // decode". Reading them one by one works.
+                for index in failed where !Task.isCancelled {
+                    if let image = try? await generator.image(at: times[index]).image {
+                        continuation.yield(Frame(id: index, image: image))
+                    }
                 }
                 continuation.finish()
             }
