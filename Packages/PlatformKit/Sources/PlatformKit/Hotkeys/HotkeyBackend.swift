@@ -4,6 +4,8 @@ import KeyboardShortcuts
 /// hotkeys and always writes to `UserDefaults.standard`, neither of which a test may do.
 @MainActor
 protocol HotkeyBackend {
+    /// Whether shortcuts are kept in `UserDefaults.standard`.
+    var storesShortcuts: Bool { get }
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut?
     func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for action: HotkeyAction)
     /// Replaces any earlier handler.
@@ -13,6 +15,8 @@ protocol HotkeyBackend {
 }
 
 struct SystemHotkeyBackend: HotkeyBackend {
+    let storesShortcuts = true
+
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? {
         KeyboardShortcuts.getShortcut(for: action.name)
     }
@@ -36,6 +40,7 @@ struct SystemHotkeyBackend: HotkeyBackend {
 
 /// Touches neither the system nor `UserDefaults`.
 final class InMemoryHotkeyBackend: HotkeyBackend {
+    let storesShortcuts = false
     private var stored = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.defaultShortcut) })
 
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? { stored[action] }

@@ -67,24 +67,38 @@ public final class WhiteboardDocument {
         if canGoToPreviousPage { currentPageIndex -= 1 }
     }
 
+    /// Removes the current page with its undo history and shows the next one, or the one before if it was the last. The
+    /// only page is replaced by an empty one. This cannot be undone. See `goToNextPage()` for what to do around it.
+    public func deleteCurrentPage() {
+        pages.remove(at: currentPageIndex)
+        if pages.isEmpty { pages = [CanvasDocument()] }
+        currentPageIndex = min(currentPageIndex, pages.count - 1)
+    }
+
     // MARK: Saving
 
-    private struct SavedBoard: Codable {
+    /// All pages as they are now, to be turned into JSON off the main thread. Undo history is not saved.
+    public struct Snapshot: Sendable {
+        fileprivate var saved: SavedBoard
+
+        public func jsonData() throws -> Data { try JSONEncoder().encode(saved) }
+    }
+
+    fileprivate struct SavedBoard: Codable {
         var version = 1
         var background: BoardBackground
         var pages: [CanvasModel]
         var currentPage: Int
     }
 
-    /// JSON of all pages. Undo history is not saved. The caller decides where the file goes.
-    public func jsonData() throws -> Data {
-        let saved = SavedBoard(
-            background: background,
-            pages: pages.map(\.canvas),
-            currentPage: currentPageIndex
+    public var snapshot: Snapshot {
+        Snapshot(
+            saved: SavedBoard(background: background, pages: pages.map(\.canvas), currentPage: currentPageIndex)
         )
-        return try JSONEncoder().encode(saved)
     }
+
+    /// JSON of all pages. The caller decides where the file goes.
+    public func jsonData() throws -> Data { try snapshot.jsonData() }
 
     public convenience init(jsonData: Data) throws {
         let saved = try JSONDecoder().decode(SavedBoard.self, from: jsonData)
