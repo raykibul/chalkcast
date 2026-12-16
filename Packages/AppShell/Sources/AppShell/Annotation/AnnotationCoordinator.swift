@@ -38,7 +38,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         store = WhiteboardStore(folder: services.configuration.applicationSupportFolder)
         whiteboard = WhiteboardController(settings: services.settings, store: store)
         sync = ToolSync(settings: services.settings)
-        colorPicker = CustomColorPicker(exclusions: services.captureExclusions)
+        colorPicker = CustomColorPicker()
     }
 
     var mode: AnnotationMode { services.state.annotationMode }
@@ -222,6 +222,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         panel.contentView = canvas
         panel.makeFirstResponder(canvas)
         surface.panel = panel
+        services.recordedWindows.add(panel)
         return panel
     }
 
@@ -340,6 +341,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         unhideApp()
         let isWindowed = services.settings.whiteboardIsWindowed
         whiteboard.show(isWindowed ? .window : .fullScreen(displayID: display.id), on: display)
+        if let panel = whiteboard.panel { services.recordedWindows.add(panel) }
         activate(whiteboard.controller)
         if isWindowed {
             applyMode()

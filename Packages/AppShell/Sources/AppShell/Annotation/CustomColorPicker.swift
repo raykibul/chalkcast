@@ -1,17 +1,13 @@
 import AppKit
 import PlatformKit
 
-/// Shows the system's color panel for the custom color, above the overlay and outside recordings. The whole app has only
-/// one such panel, so it is given back when it closes or a color well, such as those in Settings, takes it over.
+/// Shows the system's color panel for the custom color, above the overlay. The whole app has only one such panel, so it is given back when it closes or a color well, such as those in Settings, takes it over.
 @MainActor
 final class CustomColorPicker: NSObject {
     /// Whose colors the panel picks, if not those of a color well.
     private static weak var owner: CustomColorPicker?
 
-    private let exclusions: CaptureExclusions
     private var onPick: (SettingsColor) -> Void = { _ in }
-
-    init(exclusions: CaptureExclusions) { self.exclusions = exclusions }
 
     func show(_ color: SettingsColor, onPick: @escaping (SettingsColor) -> Void) {
         self.onPick = onPick
@@ -31,7 +27,6 @@ final class CustomColorPicker: NSObject {
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.orderFrontRegardless()
-        exclusions.add(panel)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(giveBack),
@@ -58,7 +53,6 @@ final class CustomColorPicker: NSObject {
         panel.level = .floating
         panel.hidesOnDeactivate = true
         panel.isContinuous = true
-        exclusions.remove(panel)
     }
 
     private static var activeWells: [NSColorWell] {

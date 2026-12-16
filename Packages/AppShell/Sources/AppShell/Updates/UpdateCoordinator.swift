@@ -88,7 +88,7 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
         guard let window = aboutWindow.window, let content = window.contentView else { return }
         test.check(
             "About window stays out of recordings",
-            services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
+            !services.recordedWindows.windowIDs.contains(CGWindowID(window.windowNumber))
         )
         await test.snapshot(content, as: "about")
         test.check("third-party notices are in the app", !AppInformation.main.notices.isEmpty)
@@ -96,17 +96,15 @@ final class UpdateCoordinator: FeatureCoordinator, AppUpdaterDelegate {
         await test.check("notices are shown") { window.attachedSheet != nil }
         if let sheet = window.attachedSheet, let content = sheet.contentView {
             await test.snapshot(content, as: "notices")
-            await test.check("notices stay out of recordings") {
-                services.captureExclusions.windowIDs.contains(CGWindowID(sheet.windowNumber))
-            }
+            test.check(
+                "notices stay out of recordings",
+                !services.recordedWindows.windowIDs.contains(CGWindowID(sheet.windowNumber))
+            )
             test.check("notices close", await test.click("Done", in: sheet))
             await test.check("notices are closed") { window.attachedSheet == nil }
         }
         window.close()
-        await test.check("About window is gone") {
-            aboutWindow.window == nil
-                && !services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
-        }
+        await test.check("About window is gone") { aboutWindow.window == nil }
         if let seconds = LaunchTime.secondsUntilReady {
             test.check(
                 "launch time is measured",

@@ -15,8 +15,10 @@ public struct ChalkcastApp: App {
     static private(set) var makeUpdater: (@MainActor () -> any AppUpdater)?
 
     public var body: some Scene {
-        MenuBarExtra("Chalkcast", systemImage: "pencil.and.scribble") {
+        MenuBarExtra {
             MenuContent(services: delegate.services)
+        } label: {
+            MenuBarIcon(services: delegate.services)
         }
         Settings {
             SettingsView(services: delegate.services)

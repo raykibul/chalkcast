@@ -198,7 +198,7 @@ private final class Fixture {
         fixture.services.hotkeys.trigger(.toggleCamera)
         #expect(await eventually { fixture.bubble.isShown })
         #expect(fixture.hardware.runningCount == 1)
-        #expect(!fixture.services.captureExclusions.windowIDs.contains(CGWindowID(fixture.bubble.panel.windowNumber)))
+        #expect(fixture.services.recordedWindows.windowIDs.contains(CGWindowID(fixture.bubble.panel.windowNumber)))
 
         fixture.services.hotkeys.trigger(.toggleCamera)
         #expect(!fixture.bubble.isShown)
@@ -378,7 +378,7 @@ private final class Fixture {
         fixture.camera.turnOn()
         let window = try #require(fixture.camera.access.window)
         #expect(fixture.permissions.requests.isEmpty, "the explanation comes first")
-        #expect(fixture.services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber)))
+        #expect(!fixture.services.recordedWindows.windowIDs.contains(CGWindowID(window.windowNumber)))
         #expect(fixture.services.state.annotationMode == .pointer, "drawing would catch the clicks")
         #expect(!fixture.camera.isOn && fixture.hardware.runningCount == 0)
         await fixture.camera.access.ask()

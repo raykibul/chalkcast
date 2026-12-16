@@ -1,6 +1,6 @@
 import AppKit
 
-/// Questions and messages as sheets on a window, kept out of recordings like the window itself.
+/// Questions and messages as sheets on a window.
 @MainActor
 struct Prompt {
     struct Choice: Equatable {
@@ -36,9 +36,7 @@ struct Prompt {
         services.questions.begin(on: window)
         let response = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-            if alert.window.windowNumber > 0 { services.captureExclusions.add(alert.window) }
         }
-        services.captureExclusions.remove(alert.window)
         services.questions.end(on: window)
         return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }

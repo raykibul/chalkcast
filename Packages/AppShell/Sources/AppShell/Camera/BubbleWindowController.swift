@@ -20,7 +20,7 @@ struct BubbleDisplay: Equatable {
 
 /// The bubble's window: where it is, how large, and what the mouse does to it (spec 7.3).
 ///
-/// Part of the recording, so it is never added to `CaptureExclusions`.
+/// Part of the recording.
 @MainActor
 final class BubbleWindowController {
     private struct SizeChoice: Equatable {
@@ -53,6 +53,7 @@ final class BubbleWindowController {
 
     init(
         settings: SettingsStore,
+        recordedWindows: RecordedWindows,
         displays: @escaping @MainActor () -> [BubbleDisplay],
         orderFront: @escaping @MainActor (NSWindow) -> Void
     ) {
@@ -78,6 +79,7 @@ final class BubbleWindowController {
         panel.level = .cameraBubble
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.ignoresMouseEvents = true
+        recordedWindows.add(panel)
         picture = CameraBubbleView(frame: frame)
         picture.shape = geometry.shape
         content = BubbleContentView(picture: picture)

@@ -21,7 +21,7 @@ final class CameraNotice {
     private let orderFront: @MainActor (NSWindow) -> Void
     private var hiding: Task<Void, Never>?
 
-    init(exclusions: CaptureExclusions, orderFront: @escaping @MainActor (NSWindow) -> Void) {
+    init(orderFront: @escaping @MainActor (NSWindow) -> Void) {
         self.orderFront = orderFront
         panel = NSPanel(
             contentRect: .init(x: 0, y: 0, width: 300, height: 60),
@@ -37,8 +37,6 @@ final class CameraNotice {
         panel.ignoresMouseEvents = true
         panel.level = .cameraBubble
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        // Registered before it is ever visible, so a recording never shows it for a moment.
-        exclusions.add(panel)
     }
 
     isolated deinit {

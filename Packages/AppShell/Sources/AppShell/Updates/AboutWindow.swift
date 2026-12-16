@@ -30,14 +30,13 @@ final class AboutWindow {
         window.isMovableByWindowBackground = true
         window.collectionBehavior = .moveToActiveSpace
         let host = NSHostingView(
-            rootView: AboutView(information: .main, updates: services.updates, exclusions: services.captureExclusions)
+            rootView: AboutView(information: .main, updates: services.updates)
         )
         // The content starts below the close button by itself.
         host.safeAreaRegions = []
         window.contentView = host
         window.setContentSize(host.fittingSize)
         window.center()
-        services.captureExclusions.add(window)
         closeObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
             object: window,
@@ -52,7 +51,6 @@ final class AboutWindow {
     private func forgetWindow() {
         closeObserver.map(NotificationCenter.default.removeObserver)
         closeObserver = nil
-        if let window { services.captureExclusions.remove(window) }
         window = nil
     }
 }
@@ -60,7 +58,6 @@ final class AboutWindow {
 private struct AboutView: View {
     let information: AppInformation
     let updates: UpdateCoordinator
-    let exclusions: CaptureExclusions
     @State private var showsNotices = false
 
     var body: some View {
@@ -97,7 +94,7 @@ private struct AboutView: View {
         .frame(width: 320)
         .background(Color(nsColor: .windowBackgroundColor))
         .sheet(isPresented: $showsNotices) {
-            NoticesView(notices: information.notices).excludedFromCapture(by: exclusions)
+            NoticesView(notices: information.notices)
         }
     }
 }

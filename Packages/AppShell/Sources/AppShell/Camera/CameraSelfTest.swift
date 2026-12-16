@@ -14,7 +14,7 @@ extension CameraCoordinator {
 
         services.hotkeys.trigger(.toggleCamera)
         await test.check("shortcut shows the bubble", within: .seconds(10)) { status == .running && bubble.isShown }
-        test.check("bubble is recorded", !captureExclusions.windowIDs.contains(number(of: bubble.panel)))
+        test.check("bubble is recorded", recordedWindows.windowIDs.contains(number(of: bubble.panel)))
         await test.check("frames arrive") { pipeline.statistics.deliveredFrames > 10 }
         await testMouse(test)
         try await picture(test, "bubble-circle")
@@ -116,7 +116,7 @@ extension CameraCoordinator {
         test.check("the options open", await test.click("Camera options", in: bar) && bar.childWindows?.count == 1)
         if let popup = bar.childWindows?.first, let options = popup.contentView {
             test.check("above the bubble", popup.level > bubble.panel.level)
-            test.check("and not recorded", captureExclusions.windowIDs.contains(number(of: popup)))
+            test.check("and not recorded", !recordedWindows.windowIDs.contains(number(of: popup)))
             test.check("without taking the keyboard", !popup.isKeyWindow)
             settings.backgroundMode = .replace
             test.check(

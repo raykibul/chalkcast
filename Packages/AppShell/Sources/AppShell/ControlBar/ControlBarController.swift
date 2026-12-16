@@ -42,12 +42,10 @@ final class ControlBarController: FeatureCoordinator {
         self.panel = panel
         place()
         panel.orderFrontRegardless()
-        services.captureExclusions.add(panel)
     }
 
     private func hide() {
         guard let panel else { return }
-        services.captureExclusions.remove(panel)
         panel.close()
         self.panel = nil
     }
@@ -113,9 +111,7 @@ final class ControlBarController: FeatureCoordinator {
             return
         }
         let annotation = services.annotation
-        let exclusions = services.captureExclusions
         test.check("the bar is on screen", panel.isVisible && area.contains(panel.frame), "\(panel.frame)")
-        test.check("the bar is left out of recordings", exclusions.windowIDs.contains(CGWindowID(panel.windowNumber)))
         await test.snapshot(content, as: "idle")
 
         let keyboard = KeyboardWatch()
@@ -130,10 +126,6 @@ final class ControlBarController: FeatureCoordinator {
         await test.snapshot(content, as: "drawing")
         test.check("Shapes opens its popup", await test.click("Shapes", in: panel) && panel.childWindows?.count == 1)
         if let popup = panel.childWindows?.first, let popupContent = popup.contentView {
-            test.check(
-                "popups are left out of recordings",
-                exclusions.windowIDs.contains(CGWindowID(popup.windowNumber))
-            )
             test.check("popups lie above the bar", popup.level >= panel.level && popup.parent === panel)
             await test.snapshot(popupContent, as: "shapes")
             await test.screenshot(as: "screen-popup", of: panel.screen)
@@ -206,7 +198,6 @@ final class ControlBarController: FeatureCoordinator {
         test.check(
             "a second click opens the color panel above the overlay",
             colors.isVisible && colors.level > .drawingOverlay
-                && exclusions.windowIDs.contains(CGWindowID(colors.windowNumber))
         )
         testColorPanel(test, colors)
 
@@ -275,9 +266,6 @@ final class ControlBarController: FeatureCoordinator {
         await test.check("the settings window opens") { opened() != nil }
         guard let window = opened() else { return }
         test.check("nothing covers it", !annotation.whiteboard.isVisible && annotation.mode != .draw)
-        await test.check("it is left out of recordings") {
-            services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
-        }
         try? await Task.sleep(for: .milliseconds(500))
         await test.screenshot(as: "screen-settings", of: window.screen)
         LibraryFolderPanel.show(services, on: window) { _ in }

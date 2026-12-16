@@ -8,7 +8,6 @@ final class CameraAccessWindow {
     /// Can be gone while macOS still asks for permission.
     private weak var services: AppServices?
     private let permissions: PermissionsManager
-    private let captureExclusions: CaptureExclusions
     private let orderFront: @MainActor (NSWindow) -> Void
     private let onGranted: @MainActor () -> Void
     private(set) var window: NSWindow?
@@ -18,13 +17,11 @@ final class CameraAccessWindow {
     init(
         services: AppServices?,
         permissions: PermissionsManager,
-        captureExclusions: CaptureExclusions,
         orderFront: @escaping @MainActor (NSWindow) -> Void,
         onGranted: @escaping @MainActor () -> Void
     ) {
         self.services = services
         self.permissions = permissions
-        self.captureExclusions = captureExclusions
         self.orderFront = orderFront
         self.onGranted = onGranted
     }
@@ -55,7 +52,6 @@ final class CameraAccessWindow {
                 )
             )
             window.center()
-            captureExclusions.add(window)
             self.window = window
             closeObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification,
@@ -83,7 +79,6 @@ final class CameraAccessWindow {
         watching = nil
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
-        if let window { captureExclusions.remove(window) }
         window = nil
     }
 
