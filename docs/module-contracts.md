@@ -94,3 +94,12 @@ final class CameraBubbleView: NSView        // CAMetalLayer, shape mask
 enum ThumbnailGenerator; enum Trimmer; enum Exporter   // Trimmer is passthrough when possible; Exporter presets: original, 1080p, 720p
 enum RecordingFileName                      // "YYYY-MM-DD HH.mm – <title>.mp4"
 ```
+
+## AppShell
+
+Shared pieces that every feature in `AppShell` uses:
+
+- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`.
+- `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
+- Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
+- `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true.

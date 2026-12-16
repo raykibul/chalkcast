@@ -13,6 +13,10 @@ public struct ChalkcastApp: App {
         Settings {
             SettingsView(services: delegate.services)
         }
+        .commands {
+            // The standard item calls `NSApp.terminate` directly.
+            CommandGroup(replacing: .appTermination) { QuitButton(services: delegate.services) }
+        }
     }
 }
 
@@ -25,8 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        Task { sender.reply(toApplicationShouldTerminate: await services.prepareToQuit()) }
-        return .terminateLater
+        services.quitController.shouldTerminate { sender.reply(toApplicationShouldTerminate: $0) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -49,7 +52,15 @@ struct MenuContent: View {
         SettingsLink { Text("Settings…") }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit Chalkcast") { NSApp.terminate(nil) }
+        QuitButton(services: services)
+    }
+}
+
+struct QuitButton: View {
+    let services: AppServices
+
+    var body: some View {
+        Button("Quit Chalkcast") { services.quit() }
             .keyboardShortcut("q")
     }
 }
