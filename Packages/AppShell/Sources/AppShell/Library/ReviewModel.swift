@@ -26,6 +26,8 @@ final class ReviewModel {
     let id: UUID
     @ObservationIgnored let player = AVPlayer()
 
+    /// A title that was typed but not saved yet.
+    var titleDraft: String?
     private(set) var trim: TrimSelection
     /// What the trim will really keep. Nil while it is being worked out, or when nothing is trimmed.
     private(set) var plan: TrimPlan?
@@ -45,6 +47,7 @@ final class ReviewModel {
 
     @ObservationIgnored private weak var library: LibraryCoordinator?
     @ObservationIgnored private var loadedURL: URL?
+    @ObservationIgnored private var hasLoaded = false
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var planning: Task<Void, Never>?
@@ -80,9 +83,10 @@ final class ReviewModel {
         load(recording)
     }
 
-    private func load(_ recording: RecordingSummary) {
+    private func load(_ recording: RecordingSummary, isNew: Bool = false) {
         guard !recording.isMissing else { return }
-        let sameContent = abs(recording.duration - trim.duration) < 0.01 && !frames.isEmpty
+        let sameContent = !isNew && hasLoaded && abs(recording.duration - trim.duration) < 0.01
+        hasLoaded = true
         let time = sameContent ? currentTime : 0
         loadedURL = recording.url
         playbackProblem = nil
@@ -93,15 +97,17 @@ final class ReviewModel {
             frames = []
             currentTime = 0
             isExact = false
-            replan()
-            loadFrames(recording)
         }
+        // Both may have been reading the file under its old name.
+        replan()
+        if frames.count < Self.frameCount { loadFrames(recording) }
         limitPlayback()
         if time > 0 { seek(to: time) }
     }
 
     private func loadFrames(_ recording: RecordingSummary) {
         frameLoading?.cancel()
+        frames = []
         frameLoading = Task { [weak self] in
             for await frame in Self.frames(of: recording.url, duration: recording.duration) {
                 guard !Task.isCancelled else { return }
@@ -239,6 +245,7 @@ final class ReviewModel {
     func moveTrimStart(to time: TimeInterval) {
         guard canEdit else { return }
         pause()
+        exported = nil
         trim.moveStart(to: time)
         seek(to: trim.start)
         replan()
@@ -247,6 +254,7 @@ final class ReviewModel {
     func moveTrimEnd(to time: TimeInterval) {
         guard canEdit else { return }
         pause()
+        exported = nil
         trim.moveEnd(to: time)
         seek(to: trim.end)
         limitPlayback()
@@ -271,7 +279,7 @@ final class ReviewModel {
     private func replan() {
         planning?.cancel()
         planProblem = nil
-        guard trim.isTrimmed, let url = recording?.url else {
+        guard trim.isTrimmed, recording?.isMissing == false else {
             plan = nil
             return
         }
@@ -280,7 +288,7 @@ final class ReviewModel {
         let (range, method) = (trim.timeRange, method)
         planning = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let url = self?.recording?.url else { return }
             do {
                 let plan = try await Trimmer.plan(for: url, keeping: range, method: method)
                 guard !Task.isCancelled else { return }
@@ -306,18 +314,15 @@ final class ReviewModel {
 
     /// Replaces the recording by its trimmed version.
     func applyTrim() async -> Outcome {
-        guard canEdit, trim.isTrimmed, let library, let store = library.store, let item = library.item(id) else {
-            return .cancelled
-        }
+        guard recording?.isMissing == false else { return .failed(LibraryError.fileMissing.localizedDescription) }
+        guard canEdit, trim.isTrimmed, let library else { return .cancelled }
         pause()
         let (range, method) = (trim.timeRange, method)
-        let outcome = await run(.trimming) { progress in
-            _ = try await store.trim(item, keeping: range, method: method, progress: progress)
+        let outcome = await run(.trimming) { [id] progress in
+            try await library.trim(id, keeping: range, method: method, progress: progress)
         }
         if outcome == .done {
-            frames = []
-            if let recording { load(recording) }
-            resetTrim()
+            if let recording { load(recording, isNew: true) }
         }
         return outcome
     }

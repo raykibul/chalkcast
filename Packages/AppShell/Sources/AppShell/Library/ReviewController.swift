@@ -8,11 +8,17 @@ final class ReviewController {
     let model: ReviewModel
     private(set) var hosted: HostedWindow!
     private unowned let library: LibraryCoordinator
-    private var isAsking = false
+    private var isPreparingQuestion = false
+    private var committing: Task<Bool, Never>?
+    private var closing: Task<Bool, Never>?
+    /// Shows a save panel. Replaceable for tests, which cannot operate one.
+    var askForDestination: (RecordingSummary, ExportPreset) async -> URL? = { _, _ in nil }
     /// A new recording starts with its title selected, ready to be named. Otherwise Space plays right away.
     let startsWithTitle: Bool
 
     var window: NSWindow { hosted.window }
+    /// A question is open, or about to be.
+    var isAsking: Bool { isPreparingQuestion || window.attachedSheet != nil }
 
     init(model: ReviewModel, library: LibraryCoordinator, startsWithTitle: Bool) {
         self.startsWithTitle = startsWithTitle
@@ -27,6 +33,7 @@ final class ReviewController {
         )
         hosted.didBecomeKey = { [weak library] in library?.rescan() }
         hosted.shouldClose = { [weak self] in self?.closeOrAsk() ?? true }
+        askForDestination = { [unowned self] in await showSavePanel($0, $1) }
         followRecording()
     }
 
@@ -41,26 +48,91 @@ final class ReviewController {
         }
     }
 
+    // MARK: - Title
+
+    /// Renames the recording to what was typed, if anything. Closing and every action that uses the file start with
+    /// this, since a click on a button does not end typing. Returns false if the name was refused.
+    @discardableResult
+    func commitTitle() async -> Bool {
+        finishComposing()
+        // Return and then losing the focus both end typing; the second waits for the first.
+        if let committing { return await committing.value }
+        guard let title = model.titleDraft, model.activity == nil else { return true }
+        let task = Task {
+            let isRenamed = await library.rename(model.id, to: title, on: window)
+            // Shows the name as saved, also when it was adjusted or refused.
+            model.titleDraft = nil
+            return isRenamed
+        }
+        committing = task
+        defer { committing = nil }
+        return await task.value
+    }
+
+    /// Takes over a letter that an input method is still putting together.
+    private func finishComposing() {
+        if let editor = window.firstResponder as? NSTextView, editor.hasMarkedText() { editor.unmarkText() }
+    }
+
     // MARK: - Actions
 
-    func rename(to title: String) async { await library.rename(model.id, to: title, on: window) }
     func delete() async { await library.delete([model.id], on: window) }
-    func revealInFinder() { library.revealInFinder([model.id]) }
-    func copyFile() { library.copyFiles([model.id]) }
     func openFolder() { library.openFolder() }
+
+    func revealInFinder() async {
+        if await commitTitle() { library.revealInFinder([model.id]) }
+    }
+
+    func copyFile(to pasteboard: NSPasteboard = .general) async {
+        await library.copyFiles([model.id], to: pasteboard, on: window)
+    }
+
+    func filesToShare() async -> [URL] { await library.filesToSend([model.id], for: .sharing, on: window) }
+
+    /// Makes sure that the file is what the window shows: saves the title, and asks about a trim that was not saved.
+    /// Returns false if the user cancels.
+    func settle(before purpose: FilePurpose) async -> Bool {
+        guard !isAsking else {
+            library.services.questions.bringForward()
+            return false
+        }
+        guard await commitTitle() else { return false }
+        guard model.trim.isTrimmed, model.recording?.isMissing == false else { return true }
+        isPreparingQuestion = true
+        let plan = model.canEdit ? await model.settledPlan() : nil
+        let trim = plan.map { _ in Prompt.Choice(title: "Trim First", isDestructive: true) }
+        let choices = [trim, .init(title: "Use Whole Recording"), .init(title: "Cancel")].compactMap { $0 }
+        let choice = await library.prompt.ask(
+            "Trim the recording before \(purpose.gerund) it?",
+            "Your trim isn't saved yet. "
+                + (plan.map { "Trim First: \(Self.explanation($0))" } ?? "It can't be saved right now."),
+            choices: choices,
+            on: window
+        )
+        isPreparingQuestion = false
+        switch choices[choice].title {
+        case "Trim First": return await applyTrim()
+        case "Cancel": return false
+        default: return true
+        }
+    }
 
     /// Says what will be kept and asks, since the rest is lost. Returns whether the recording was trimmed.
     @discardableResult
     func saveTrim() async -> Bool {
-        guard model.canEdit, !isAsking, let plan = await model.settledPlan() else { return false }
-        isAsking = true
+        guard await commitTitle(), model.canEdit, !isAsking else { return false }
+        isPreparingQuestion = true
+        guard let plan = await model.settledPlan() else {
+            isPreparingQuestion = false
+            return false
+        }
         let choice = await library.prompt.ask(
             "Trim this recording?",
             Self.explanation(plan),
             choices: [.init(title: "Trim", isDestructive: true), .init(title: "Cancel")],
             on: window
         )
-        isAsking = false
+        isPreparingQuestion = false
         return choice == 0 ? await applyTrim() : false
     }
 
@@ -73,46 +145,74 @@ final class ReviewController {
     private func applyTrim() async -> Bool {
         let outcome = await model.applyTrim()
         if case .failed(let reason) = outcome {
-            await explain("The recording couldn't be trimmed", reason)
+            await library.prompt.tell("The recording couldn't be trimmed", reason, on: window)
         }
         return outcome == .done
     }
 
-    /// Asks where to save, then exports.
-    func export(_ preset: ExportPreset) async {
-        guard model.canEdit, let recording = model.recording else { return }
+    /// Asks where to save, then exports. Returns the new file. `isSettled`: `settle(before:)` has just been called.
+    func export(_ preset: ExportPreset, isSettled: Bool = false) async -> URL? {
+        if !isSettled { guard await settle(before: .exporting) else { return nil } }
+        guard model.canEdit, let recording = model.recording else { return nil }
+        isPreparingQuestion = true
+        let destination = await askForDestination(recording, preset)
+        isPreparingQuestion = false
+        guard let destination else { return nil }
+        return await export(preset, to: destination)
+    }
+
+    private func export(_ preset: ExportPreset, to destination: URL) async -> URL? {
+        let outcome = await model.export(preset, to: destination)
+        if case .failed(let reason) = outcome {
+            await library.prompt.tell("The recording couldn't be exported", reason, on: window)
+        }
+        return outcome == .done ? destination : nil
+    }
+
+    private func showSavePanel(_ recording: RecordingSummary, _ preset: ExportPreset) async -> URL? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = Exporter.suggestedFileName(for: recording.url, preset: preset)
         panel.prompt = "Export"
         panel.message = "Export a copy of “\(recording.title)” (\(preset.title))"
-        guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return }
-        await export(preset, to: destination)
-    }
-
-    func export(_ preset: ExportPreset, to destination: URL) async {
-        if case .failed(let reason) = await model.export(preset, to: destination) {
-            await explain("The recording couldn't be exported", reason)
-        }
-    }
-
-    private func explain(_ title: String, _ reason: String) async {
-        _ = await library.prompt.ask(title, reason, choices: [.init(title: "OK")], on: window)
+        library.services.questions.begin(on: window)
+        defer { library.services.questions.end(on: window) }
+        return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
     }
 
     // MARK: - Closing
 
     private func closeOrAsk() -> Bool {
-        guard model.activity != nil || model.trim.isTrimmed else { return true }
+        finishComposing()
+        if closing != nil {
+            library.services.questions.bringForward()
+            return false
+        }
+        guard model.activity != nil || model.trim.isTrimmed || model.titleDraft != nil else { return true }
         Task { if await mayClose() { window.close() } }
         return false
     }
 
-    /// Asks about work in progress and a trim that was not saved. Also used before quitting.
+    /// Saves the title, and asks about work in progress and a trim that was not saved. Also used before quitting.
     func mayClose() async -> Bool {
-        guard !isAsking else { return false }
-        isAsking = true
-        defer { isAsking = false }
+        if let closing {
+            // Quitting while the window is already being closed waits for the same answer.
+            library.services.questions.bringForward()
+            return await closing.value
+        }
+        let task = Task { await prepareToClose() }
+        closing = task
+        defer { closing = nil }
+        return await task.value
+    }
+
+    private func prepareToClose() async -> Bool {
+        guard !isAsking else {
+            library.services.questions.bringForward()
+            return false
+        }
+        isPreparingQuestion = true
+        defer { isPreparingQuestion = false }
         if let activity = model.activity {
             let isExport = activity.kind == .exporting
             let choice = await library.prompt.ask(
@@ -125,9 +225,13 @@ final class ReviewController {
             )
             guard choice == 1 else { return false }
             await model.stopActivity()
+            // Whoever stops a trim has decided against it.
+            if !isExport { return true }
+        }
+        guard await commitTitle() else { return false }
+        guard model.trim.isTrimmed, model.recording?.isMissing == false, let plan = await model.settledPlan() else {
             return true
         }
-        guard model.trim.isTrimmed, let plan = await model.settledPlan() else { return true }
         let choice = await library.prompt.ask(
             "Trim the recording before closing?",
             Self.explanation(plan),

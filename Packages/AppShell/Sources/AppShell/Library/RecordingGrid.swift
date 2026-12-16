@@ -129,7 +129,7 @@ struct RecordingGrid: NSViewRepresentable {
             _ view: NSCollectionView,
             pasteboardWriterForItemAt path: IndexPath
         ) -> (any NSPasteboardWriting)? {
-            source.itemIdentifier(for: path).flatMap { library.files([$0]).first as NSURL? }
+            source.itemIdentifier(for: path).flatMap { recordings[$0] }.flatMap { $0.isMissing ? nil : $0.url as NSURL }
         }
 
         // MARK: Actions
@@ -149,7 +149,20 @@ struct RecordingGrid: NSViewRepresentable {
 
         func open() { for id in selected { library.review(id) } }
         func reveal() { library.revealInFinder(selected) }
-        func copy() { library.copyFiles(selected) }
+
+        func copy() {
+            let ids = selected
+            Task { await library.copyFiles(ids, on: collectionView.window) }
+        }
+
+        func share() {
+            let ids = selected
+            Task {
+                let files = await library.filesToSend(ids, for: .sharing, on: collectionView.window)
+                guard !files.isEmpty, let id = ids.first, let view = cell(id)?.view else { return }
+                NSSharingServicePicker(items: files).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+            }
+        }
 
         func delete() {
             let ids = selected
@@ -168,7 +181,7 @@ struct RecordingGrid: NSViewRepresentable {
                 menu.addItem(.separator())
                 menu.addItem(ActionItem("Show in Finder", symbol: "folder") { [weak self] in self?.reveal() })
                 menu.addItem(ActionItem("Copy", symbol: "doc.on.doc") { [weak self] in self?.copy() })
-                menu.addItem(NSSharingServicePicker(items: files).standardShareMenuItem)
+                menu.addItem(ActionItem("Share…", symbol: "square.and.arrow.up") { [weak self] in self?.share() })
             }
             menu.addItem(.separator())
             menu.addItem(

@@ -69,8 +69,8 @@ struct TrimDescription: Equatable {
             + "\(TimeText.clock(range.end.seconds, tenths: true)) (\(TimeText.spoken(range.duration.seconds, tenths: true)))"
         guard Self.isNoticeable(plan.extraAtStart) else { return }
         extra =
-            "A quick cut can't start exactly at \(TimeText.clock(plan.requestedRange.start.seconds, tenths: true)). "
-            + "It also keeps the \(TimeText.spoken(plan.extraAtStart, tenths: true)) before."
+            "A quick cut also keeps the \(TimeText.spoken(plan.extraAtStart, tenths: true)) "
+            + "before \(TimeText.clock(plan.requestedRange.start.seconds, tenths: true))."
     }
 
     static func isNoticeable(_ extra: TimeInterval) -> Bool { extra >= 0.1 }

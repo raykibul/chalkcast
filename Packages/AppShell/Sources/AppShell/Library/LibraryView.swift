@@ -15,17 +15,17 @@ struct LibraryView: View {
         library.store?.items(matching: search, sortedBy: sort).map(RecordingSummary.init) ?? []
     }
 
-    /// In the order shown.
-    private var selected: [UUID] { recordings.map(\.id).filter(selection.contains) }
-
     var body: some View {
+        // Once, since a library can hold thousands.
+        let recordings = recordings
+        let selected = recordings.filter { selection.contains($0.id) }
         NavigationStack {
             VStack(spacing: 0) {
                 ForEach(library.problems, id: \.self) { ProblemBanner(problem: $0) { library.openFolder() } }
-                content
+                content(recordings)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .toolbar { toolbar }
+            .toolbar { toolbar(selected) }
             .searchable(text: $search, placement: .toolbar, prompt: "Search titles")
             .searchFocused($isSearching)
             .background {
@@ -37,8 +37,8 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var content: some View {
-        let recordings = recordings
+    @ViewBuilder
+    private func content(_ recordings: [RecordingSummary]) -> some View {
         if library.store == nil {
             ContentUnavailableView {
                 Label("The Library Can't Be Opened", systemImage: "exclamationmark.triangle")
@@ -64,11 +64,15 @@ struct LibraryView: View {
         }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+    /// `selected` is in the order shown.
+    @ToolbarContentBuilder
+    private func toolbar(_ selected: [RecordingSummary]) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            ShareButton(files: library.files(selected))
+            ShareButton(isEnabled: selected.contains { !$0.isMissing }) {
+                await library.filesToSend(selected.map(\.id), for: .sharing, on: library.libraryWindow?.window)
+            }
             Button("Move to Trash", systemImage: "trash") {
-                Task { await library.delete(selected, on: library.libraryWindow?.window) }
+                Task { await library.delete(selected.map(\.id), on: library.libraryWindow?.window) }
             }
             .help("Move the selected recordings to the Trash (⌘⌫)")
             .disabled(selected.isEmpty)

@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import LibraryKit
 import Synchronization
@@ -12,6 +13,7 @@ extension LibraryCoordinator {
 
         try await testLibraryWindow(test, store: store)
         try await testReview(test, store: store, sandbox: sandbox)
+        await testClosedWindowsAreReleased(test, store: store)
         try await testLongRecording(test, store: store, sandbox: sandbox)
         try await testMissingAndDelete(test, store: store, sandbox: sandbox)
         test.check("every window is closed", reviews.isEmpty && libraryWindow == nil)
@@ -78,7 +80,7 @@ extension LibraryCoordinator {
         await test.check("clearing the search shows everything") { grid.numberOfItems(inSection: 0) == lessons.count }
 
         let pasteboard = NSPasteboard.withUniqueName()
-        copyFiles(store.recordings.prefix(2).map(\.id), to: pasteboard)
+        await copyFiles(store.recordings.prefix(2).map(\.id), to: pasteboard, on: window)
         let copied = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
         test.check("copies files to the clipboard", copied?.count == 2)
         pasteboard.releaseGlobally()
@@ -107,10 +109,11 @@ extension LibraryCoordinator {
             for letter in "Algebra" { test.key(String(letter), in: window) }
             test.key("a", modifiers: .command, in: window)
             for letter in "Equations" { test.key(String(letter), in: window) }
-            test.key("\r", code: 36, in: window)
         } else {
-            await review.rename(to: "Equations")
+            model.titleDraft = "Equations"
         }
+        // Without Return, as when Done or Quit is clicked right after typing.
+        test.check("a typed title does not keep the window open", await review.mayClose())
         await test.check("a new title renames the file") {
             item(model.id)?.url.lastPathComponent == "2026-12-17 09.00 – Equations.mp4"
         }
@@ -139,6 +142,15 @@ extension LibraryCoordinator {
         let plan = await model.settledPlan()
         test.check("a quick cut starts at the keyframe before", abs((plan?.keptRange.start.seconds ?? 0) - 5) < 0.01)
         await test.snapshot(window.frameView, as: "trim")
+        let frame = window.frame
+        test.check(
+            "the window keeps its minimum size",
+            window.contentMinSize.width >= 600,
+            "\(window.contentMinSize)"
+        )
+        window.setContentSize(CGSize(width: 620, height: 460))
+        await test.snapshot(window.frameView, as: "trim-narrow")
+        window.setFrame(frame, display: true)
         model.setExact(true)
         _ = await model.settledPlan()
         await test.snapshot(window.frameView, as: "trim-exact")
@@ -163,14 +175,23 @@ extension LibraryCoordinator {
             at: export.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        await review.export(.hd720, to: export)
+        review.askForDestination = { _, _ in export }
+        _ = await review.export(.hd720)
         test.check("exports", model.exported == export && FileManager.default.fileExists(atPath: export.path))
         await test.snapshot(window.frameView, as: "exported")
 
         model.moveTrimStart(to: 3)
+        showLibrary()
         services.quit()
         await test.check("quitting asks about an unsaved trim") { window.attachedSheet != nil }
+        test.check("the question comes to the front", isInFront(window))
+        await test.snapshot(window.attachedSheet?.frameView ?? window.frameView, as: "quit-question")
+        showLibrary()
+        test.check("another window can cover the question", !isInFront(window))
+        services.quit()
+        test.check("quitting again brings the question back", isInFront(window))
         window.answerSheet(1)
+        libraryWindow?.window.close()
         try await Task.sleep(for: .milliseconds(300))
         test.check("Cancel keeps the window open", window.isVisible)
         test.key("w", modifiers: .command, in: window)
@@ -179,12 +200,48 @@ extension LibraryCoordinator {
         await test.check("the review window closes") { reviews.isEmpty }
     }
 
+    /// Whether the window is above the library window.
+    private func isInFront(_ window: NSWindow) -> Bool {
+        guard let library = libraryWindow?.window else { return false }
+        let order = NSApp.orderedWindows
+        guard let own = order.firstIndex(of: window), let other = order.firstIndex(of: library) else { return false }
+        return own < other
+    }
+
+    private final class Closed {
+        weak var review: ReviewController?
+        weak var model: ReviewModel?
+        weak var player: AVPlayer?
+    }
+
+    private func openAndClose(_ id: UUID) async -> Closed {
+        let closed = Closed()
+        review(id)
+        closed.review = reviews[id]
+        closed.model = reviews[id]?.model
+        closed.player = reviews[id]?.model.player
+        // Long enough for the toolbar to be made.
+        try? await Task.sleep(for: .milliseconds(300))
+        reviews[id]?.window.close()
+        return closed
+    }
+
+    private func testClosedWindowsAreReleased(_ test: SelfTest, store: LibraryStore) async {
+        guard let id = store.recordings.first(where: { !$0.isMissing })?.id else { return }
+        for _ in 0..<3 {
+            let closed = await openAndClose(id)
+            await test.check("a closed review window is released", within: .seconds(5)) {
+                closed.review == nil && closed.model == nil && closed.player == nil
+            }
+        }
+    }
+
     /// macOS decides whether an app may come to the front, and may refuse while nobody is using the Mac. Steps that
     /// need the key window then take another way, and the report says so.
     private func canUseKeyboard(_ window: NSWindow, _ test: SelfTest) async -> Bool {
         let deadline = ContinuousClock.now + .seconds(2)
         while !window.isKeyWindow, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-        if !window.isKeyWindow { test.check("SKIPPED typing in “\(window.title)”", true, "the app was not activated") }
+        if !window.isKeyWindow { test.skip("typing in “\(window.title)”", "the app was not activated") }
         return window.isKeyWindow
     }
 
@@ -266,11 +323,17 @@ extension LibraryCoordinator {
         await test.check("their review windows close") { reviews.isEmpty }
         let trash = try FileManager.default.contentsOfDirectory(atPath: sandbox.appending(path: "Trash").path)
         test.check("the test uses its own trash", trash.count == 2)
+        if let id = store.recordings.first(where: { !$0.isMissing })?.id {
+            review(id)
+            let deletion = Task { await reviews[id]?.delete() }
+            await test.check("deleting in the review window asks first") {
+                reviews[id]?.window.attachedSheet != nil
+            }
+            reviews[id]?.window.answerSheet(0)
+            await deletion.value
+            await test.check("it deletes the recording and closes") { item(id) == nil && reviews.isEmpty }
+        }
 
-        let other = sandbox.appending(path: "Other Library")
-        try await SampleMovie(title: "Elsewhere").write(to: other.appending(path: "Elsewhere.mp4"))
-        await useFolder(other)
-        test.check("another folder is used at once", store.recordings.contains { $0.title == "Elsewhere" })
         window.performClose(nil)
         await test.check("the library window closes") { libraryWindow == nil }
     }

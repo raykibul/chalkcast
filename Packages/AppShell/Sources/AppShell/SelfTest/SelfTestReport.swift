@@ -10,10 +10,18 @@ final class SelfTestReport: Sendable {
         var detail: String
     }
 
+    /// A step that could not run here. It is neither passed nor failed.
+    struct Skipped: Codable, Equatable, Sendable {
+        var feature: String
+        var name: String
+        var reason: String
+    }
+
     struct Contents: Codable, Sendable {
         /// False while running, and for good after a crash, a timeout or an early quit.
         var isComplete = false
         var checks: [Check] = []
+        var skipped: [Skipped] = []
         var images: [String] = []
 
         var passed: Bool { isComplete && !checks.isEmpty && checks.allSatisfy(\.passed) }
@@ -36,6 +44,13 @@ final class SelfTestReport: Sendable {
     func add(_ check: Check) {
         contents.withLock {
             $0.checks.append(check)
+            write(&$0)
+        }
+    }
+
+    func add(_ step: Skipped) {
+        contents.withLock {
+            $0.skipped.append(step)
             write(&$0)
         }
     }

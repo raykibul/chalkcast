@@ -10,7 +10,7 @@ struct ReviewView: View {
     var body: some View {
         if let recording = model.recording {
             VStack(spacing: 0) {
-                ReviewHeader(review: review, recording: recording, isEnabled: model.canEdit)
+                ReviewHeader(review: review, model: model, recording: recording)
                     .padding(.horizontal, 20)
                     .padding(.top, 4)
                     .padding(.bottom, 12)
@@ -52,16 +52,16 @@ struct ReviewView: View {
     @ToolbarContentBuilder
     private func toolbar(_ recording: RecordingSummary) -> some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button("Show in Finder", systemImage: "folder") { review.revealInFinder() }
+            Button("Show in Finder", systemImage: "folder") { Task { await review.revealInFinder() } }
                 .help("Show the file in Finder")
                 .disabled(recording.isMissing)
-            Button("Copy File", systemImage: "doc.on.doc") { review.copyFile() }
+            Button("Copy File", systemImage: "doc.on.doc") { Task { await review.copyFile() } }
                 .help("Copy the file, to paste it in Finder, Mail or a chat")
                 .disabled(recording.isMissing)
-            ShareButton(files: recording.isMissing ? [] : [recording.url])
+            ShareButton(isEnabled: !recording.isMissing) { await review.filesToShare() }
             Menu("Export", systemImage: "square.and.arrow.down") {
                 ForEach(ExportPreset.allCases, id: \.self) { preset in
-                    Button(preset.title + "…") { Task { await review.export(preset) } }
+                    Button(preset.title + "…") { Task { _ = await review.export(preset) } }
                 }
             }
             .help("Save a copy in another size")
@@ -76,25 +76,24 @@ struct ReviewView: View {
 /// Title, editable in place, and facts about the file.
 private struct ReviewHeader: View {
     let review: ReviewController
+    let model: ReviewModel
     let recording: RecordingSummary
-    let isEnabled: Bool
 
-    @State private var title = ""
     @FocusState private var isEditing: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            TextField("Title", text: $title)
+            TextField("Title", text: title)
                 .textFieldStyle(.plain)
                 .font(.title2.weight(.semibold))
                 .focused($isEditing)
-                .disabled(!isEnabled)
+                .disabled(!model.canEdit)
                 .onSubmit {
                     commit()
                     isEditing = false
                 }
                 .onExitCommand {
-                    title = recording.title
+                    model.titleDraft = nil
                     isEditing = false
                 }
                 .help("Click to rename the recording and its file")
@@ -107,20 +106,20 @@ private struct ReviewHeader: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .onAppear { title = recording.title }
         .defaultFocus($isEditing, review.startsWithTitle)
-        .onChange(of: recording.title) { title = recording.title }
         .onChange(of: isEditing) { if !isEditing { commit() } }
     }
 
-    private func commit() {
-        let wanted = title
-        Task {
-            await review.rename(to: wanted)
-            // Shows the name as saved, also when it was adjusted or refused.
-            title = review.model.recording?.title ?? wanted
+    private var title: Binding<String> {
+        Binding {
+            model.titleDraft ?? recording.title
+        } set: {
+            // Fields also report their old text, when they get the focus for example.
+            if $0 != model.titleDraft ?? recording.title { model.titleDraft = $0 }
         }
     }
+
+    private func commit() { Task { await review.commitTitle() } }
 }
 
 /// Playback, trimming and progress below the video.
@@ -147,14 +146,14 @@ private struct ReviewControls: View {
             }
             // A fixed height, so that the video does not jump when a trim starts or ends.
             footer
-                .frame(height: 40)
+                .frame(height: 50)
         }
     }
 
     @ViewBuilder private var footer: some View {
         if let activity = model.activity {
             ActivityRow(activity: activity) { model.cancelActivity() }
-        } else if model.trim.isTrimmed {
+        } else if model.trim.isTrimmed, model.exported == nil {
             TrimRow(review: review, model: model)
         } else {
             HStack(spacing: 8) {
@@ -163,6 +162,10 @@ private struct ReviewControls: View {
                     Text("Exported “\(exported.lastPathComponent)”").lineLimit(1).truncationMode(.middle)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exported]) }
                         .buttonStyle(.link)
+                    if model.trim.isTrimmed {
+                        Spacer()
+                        Button("Back to Trimming") { model.dismissExported() }
+                    }
                 } else {
                     Text("Saved in your library. Drag the ends of the strip to trim.")
                         .foregroundStyle(.secondary)
@@ -227,7 +230,7 @@ private struct TrimRow: View {
                 Text(model.planProblem ?? description?.kept ?? "Checking where the video can be cut…")
                     .monospacedDigit()
                 if let extra = description?.extra {
-                    Text(extra).font(.callout).foregroundStyle(.secondary)
+                    Text(extra).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                 } else if model.isExact {
                     Text("An exact cut converts the video again, which takes longer.")
                         .font(.callout)
@@ -236,6 +239,7 @@ private struct TrimRow: View {
             }
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+            .help(description?.extra ?? "")
             Spacer(minLength: 0)
             if model.isExact || description?.extra != nil {
                 Toggle(
@@ -263,16 +267,22 @@ private struct TrimRow: View {
 
 /// Opens the macOS share sheet next to itself.
 struct ShareButton: View {
-    let files: [URL]
+    let isEnabled: Bool
+    /// Asked for when the button is clicked. Nothing is shared if it returns none.
+    let files: () async -> [URL]
     @State private var anchor = NSView()
 
     var body: some View {
         Button("Share", systemImage: "square.and.arrow.up") {
-            NSSharingServicePicker(items: files).show(relativeTo: .zero, of: anchor, preferredEdge: .minY)
+            Task {
+                let files = await files()
+                guard !files.isEmpty else { return }
+                NSSharingServicePicker(items: files).show(relativeTo: .zero, of: anchor, preferredEdge: .minY)
+            }
         }
         .background(AnchorView(view: anchor))
         .help("Share with AirDrop, Mail, Messages and other apps")
-        .disabled(files.isEmpty)
+        .disabled(!isEnabled)
     }
 
     private struct AnchorView: NSViewRepresentable {

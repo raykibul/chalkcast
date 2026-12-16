@@ -65,6 +65,43 @@ import Testing
         #expect(await eventually { titles(library) == ["First", "Second"] })
     }
 
+    @Test func looksUpManyRecordingsInTheGivenOrder() async throws {
+        let first = try await add("000")
+        for index in 1..<300 {
+            try FileManager.default.copyItem(at: first, to: folder.appending(path: String(format: "%03d.mp4", index)))
+        }
+        library.start()
+        await library.waitForScan()
+        let recordings = (library.store?.recordings ?? []).shuffled()
+        #expect(recordings.count == 300)
+        let ids = recordings.map(\.id)
+        #expect(library.files([UUID()] + ids).map(\.lastPathComponent) == recordings.map(\.url.lastPathComponent))
+    }
+
+    @Test func aFolderThatCannotBeUsedIsTriedAgain() async throws {
+        _ = try await add("First")
+        let blocked = sandbox.folder.appending(path: "Blocked")
+        try Data().write(to: blocked)
+        services.settings.libraryFolder = folder
+        let settings = services.settings
+        let library = LibraryCoordinator(services: services) { settings.libraryFolder }
+        library.start()
+        await library.waitForScan()
+
+        settings.libraryFolder = blocked
+        #expect(await eventually { library.problems == [.folderUnreadable] })
+        library.rescan()
+        await library.waitForScan()
+        #expect(library.problems == [.folderUnreadable])
+
+        try FileManager.default.removeItem(at: blocked)
+        try await SampleMovie(seconds: 1).write(to: blocked.appending(path: "Second.mp4"))
+        library.rescan()
+        await library.waitForScan()
+        #expect(library.problems.isEmpty)
+        #expect(titles(library) == ["First", "Second"])
+    }
+
     @Test func anUnreadableFolderIsReportedAndRecovers() async throws {
         _ = try await add("Fractions")
         library.start()

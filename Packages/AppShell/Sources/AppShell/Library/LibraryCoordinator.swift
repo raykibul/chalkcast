@@ -1,4 +1,5 @@
 import AppKit
+import CoreMedia
 import LibraryKit
 import Observation
 
@@ -28,7 +29,10 @@ final class LibraryCoordinator: FeatureCoordinator {
     @ObservationIgnored private var needsAnotherScan = false
     @ObservationIgnored private var isStopped = false
 
-    var prompt: Prompt { Prompt(services: services) }
+    /// Answers questions in tests.
+    @ObservationIgnored var answer: ((Prompt.Question) -> Int)?
+
+    var prompt: Prompt { Prompt(services: services, answer: answer) }
 
     convenience init(services: AppServices) {
         let (configuration, settings) = (services.configuration, services.settings)
@@ -46,7 +50,6 @@ final class LibraryCoordinator: FeatureCoordinator {
     func start() {
         openStore()
         followFolderSetting()
-        rescan()
     }
 
     func stop() {
@@ -99,26 +102,17 @@ final class LibraryCoordinator: FeatureCoordinator {
 
     // MARK: - Keeping up with the folder
 
+    /// Also does the first scan.
     private func followFolderSetting() {
         observeChanges(of: self) { library in
             _ = library.folderSetting()
         } then: { library in
-            Task { await library.useFolder(library.folderSetting()) }
+            library.rescan()
         }
     }
 
-    /// Recordings in the old folder stay in the list.
-    func useFolder(_ folder: URL) async {
-        guard !isStopped, let store, folder.standardizedFileURL != store.folder.standardizedFileURL else { return }
-        do {
-            try await store.changeFolder(to: folder)
-            setProblem(.folderUnreadable, false)
-        } catch {
-            setProblem(.folderUnreadable, true)
-        }
-    }
-
-    /// Looks for files that were added, renamed or deleted outside the app. Cheap when nothing changed.
+    /// Looks for files that were added, renamed or deleted outside the app, and moves to the folder in the settings if it
+    /// is another one or could not be used before. Recordings in the old folder stay. Cheap when nothing changed.
     func rescan() {
         guard scan == nil else {
             needsAnotherScan = true
@@ -128,7 +122,7 @@ final class LibraryCoordinator: FeatureCoordinator {
             repeat {
                 needsAnotherScan = false
                 do {
-                    try await store?.rescan()
+                    try await update()
                     setProblem(.folderUnreadable, false)
                 } catch {
                     setProblem(.folderUnreadable, true)
@@ -136,6 +130,16 @@ final class LibraryCoordinator: FeatureCoordinator {
                 hasScanned = true
             } while needsAnotherScan && !isStopped
             scan = nil
+        }
+    }
+
+    private func update() async throws {
+        guard let store else { return }
+        let wanted = folderSetting()
+        if wanted.standardizedFileURL == store.folder.standardizedFileURL {
+            try await store.rescan()
+        } else {
+            try await store.changeFolder(to: wanted)
         }
     }
 
@@ -179,7 +183,7 @@ final class LibraryCoordinator: FeatureCoordinator {
                     "Your recording is saved, but can't be shown here",
                     "\(error.localizedDescription) The file is in your recordings folder.",
                     choices: [.init(title: "Show in Finder"), .init(title: "OK")],
-                    on: libraryWindow?.window
+                    on: hostWindow(nil)
                 )
                 if choice == 0 { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
@@ -205,10 +209,16 @@ final class LibraryCoordinator: FeatureCoordinator {
 
     func item(_ id: UUID) -> RecordingItem? { store?.recordings.first { $0.id == id } }
 
-    /// Files that exist, in the given order.
-    func files(_ ids: [UUID]) -> [URL] {
-        ids.compactMap { summary($0) }.filter { !$0.isMissing }.map(\.url)
+    /// In the given order. Use this for several at once: looking up each alone is slow in a large library.
+    func summaries(_ ids: [UUID]) -> [RecordingSummary] {
+        let wanted = Set(ids)
+        let found = (store?.recordings ?? []).filter { wanted.contains($0.id) }.map { ($0.id, RecordingSummary($0)) }
+        let byID = Dictionary(found, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byID[$0] }
     }
+
+    /// Files that exist, in the given order.
+    func files(_ ids: [UUID]) -> [URL] { summaries(ids).filter { !$0.isMissing }.map(\.url) }
 
     func revealInFinder(_ ids: [UUID]) {
         let files = files(ids)
@@ -219,26 +229,109 @@ final class LibraryCoordinator: FeatureCoordinator {
 
     /// Puts the files themselves on the clipboard, ready to paste in Finder, Mail or a chat.
     @discardableResult
-    func copyFiles(_ ids: [UUID], to pasteboard: NSPasteboard = .general) -> Bool {
-        let files = files(ids)
+    func copyFiles(_ ids: [UUID], to pasteboard: NSPasteboard = .general, on window: NSWindow?) async -> Bool {
+        let files = await filesToSend(ids, for: .copying, on: window)
         guard !files.isEmpty else { return false }
         pasteboard.clearContents()
         return pasteboard.writeObjects(files as [NSURL])
     }
 
-    func rename(_ id: UUID, to title: String, on window: NSWindow?) async {
-        guard let item = item(id), item.title != title, !title.allSatisfy(\.isWhitespace) else { return }
+    /// The files to hand to another app. Asks about what the receiver would not expect: a trim that was chosen but not
+    /// saved, and sound that many players leave out. Empty if the user cancels.
+    func filesToSend(_ ids: [UUID], for purpose: FilePurpose, on window: NSWindow?) async -> [URL] {
+        for id in ids {
+            if let review = reviews[id], !(await review.settle(before: purpose)) { return [] }
+        }
+        let recordings = summaries(ids).filter { !$0.isMissing }
+        let files = recordings.map(\.url)
+        let count = await SeparateSound.count(in: files)
+        guard count > 0, let first = recordings.first else { return files }
+
+        let isSingle = recordings.count == 1
+        let anyway = Prompt.Choice(title: "\(purpose.verb) Anyway")
+        let choice = await prompt.ask(
+            isSingle
+                ? "“\(first.title)” has separate microphone and system sound"
+                : "\(count) of these recordings have separate microphone and system sound",
+            "Many players only play the first of the two. "
+                + (isSingle
+                    ? "An exported copy has both mixed together."
+                    : "To mix them, open such a recording and export it."),
+            choices: (isSingle ? [.init(title: "Export Mixed Copy…")] : []) + [anyway, .init(title: "Cancel")],
+            on: hostWindow(window)
+        )
+        switch choice - (isSingle ? 1 : 0) {
+        case 0: return files
+        case -1:
+            review(first.id)
+            return await reviews[first.id]?.export(.original, isSettled: true).map { [$0] } ?? []
+        default: return []
+        }
+    }
+
+    /// Where to ask something: `window`, or the library if there is none.
+    private func hostWindow(_ window: NSWindow?) -> NSWindow {
+        if let window { return window }
+        showLibrary()
+        return libraryWindow?.window ?? NSWindow()
+    }
+
+    /// Returns false, after telling why, if the recording keeps its old name.
+    @discardableResult
+    func rename(_ id: UUID, to title: String, on window: NSWindow?) async -> Bool {
+        guard let item = item(id), item.title != title, !title.allSatisfy(\.isWhitespace) else { return true }
         do {
             try requireIdle(id)
-            try store?.rename(item, to: title)
+            try await afterOutsideChanges { try store?.rename(item, to: title) }
+            return true
         } catch {
-            await prompt.tell("The recording couldn't be renamed", error, on: window)
+            await prompt.tell(
+                "The recording couldn't be renamed",
+                error.localizedDescription,
+                on: hostWindow(window)
+            )
+            return false
         }
+    }
+
+    /// Replaces the recording by the given part of it.
+    func trim(
+        _ id: UUID,
+        keeping range: CMTimeRange,
+        method: TrimMethod,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        guard let store, let item = item(id) else { throw LibraryError.fileMissing }
+        let before = RecordingSummary(item)
+        do {
+            try await store.trim(item, keeping: range, method: method, progress: progress)
+        } catch let error as LibraryError where Self.isOutsideChange(error) {
+            try await store.rescan()
+            // Only if it was just renamed or moved. In a different video the chosen times mean something else.
+            guard let after = summary(id), !after.isMissing, after.fileSize == before.fileSize,
+                after.duration == before.duration
+            else { throw error }
+            try await store.trim(item, keeping: range, method: method, progress: progress)
+        }
+    }
+
+    /// Tries again after a rescan if files were renamed or changed in Finder since the last one.
+    private func afterOutsideChanges(_ change: () throws -> Void) async throws {
+        do {
+            try change()
+        } catch let error as LibraryError where Self.isOutsideChange(error) {
+            try await store?.rescan()
+            try change()
+        }
+    }
+
+    private static func isOutsideChange(_ error: LibraryError) -> Bool {
+        error == .fileMissing || error == .fileChanged
     }
 
     /// Asks first, then moves the files to the Trash and closes their review windows.
     func delete(_ ids: [UUID], on window: NSWindow?) async {
-        let recordings = ids.compactMap { summary($0) }
+        let recordings = summaries(ids)
         guard let first = recordings.first else { return }
         let what = recordings.count == 1 ? "“\(first.title)”" : "\(recordings.count) recordings"
         let onlyMissing = recordings.allSatisfy(\.isMissing)
@@ -250,16 +343,21 @@ final class LibraryCoordinator: FeatureCoordinator {
             choices: [
                 .init(title: onlyMissing ? "Remove" : "Move to Trash"), .init(title: "Cancel"),
             ],
-            on: window
+            on: hostWindow(window)
         )
         guard choice == 0 else { return }
+        // Finds files that were renamed meanwhile. Without this only their entries would go, and come back later.
+        _ = try? await store?.rescan()
         var failure: (any Error)?
         for recording in recordings {
             do {
                 try requireIdle(recording.id)
+                if reviews[recording.id]?.isAsking == true { throw Busy() }
                 guard let item = item(recording.id) else { continue }
+                // It turned up again, and the question was only about the entry.
+                if recording.isMissing, !item.isMissing { continue }
                 reviews[recording.id]?.model.releaseFile()
-                try store?.delete(item)
+                try await afterOutsideChanges { try store?.delete(item) }
                 reviews[recording.id]?.hosted.window.close()
             } catch {
                 reviews[recording.id]?.model.reload()
@@ -267,12 +365,18 @@ final class LibraryCoordinator: FeatureCoordinator {
             }
         }
         if let failure {
-            await prompt.tell("Not everything could be moved to the Trash", failure, on: window)
+            await prompt.tell(
+                "Not everything could be moved to the Trash",
+                failure.localizedDescription,
+                on: hostWindow(window)
+            )
         }
     }
 
     private struct Busy: LocalizedError {
-        var errorDescription: String? { "It is being trimmed or exported. Wait until that is done, or cancel it." }
+        var errorDescription: String? {
+            "It is being trimmed or exported, or its window has an open question. Finish or cancel that first."
+        }
     }
 
     private func requireIdle(_ id: UUID) throws {

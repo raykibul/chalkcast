@@ -15,8 +15,11 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     /// `frameName` remembers size and position between launches.
     init(_ content: some View, size: CGSize, minimumSize: CGSize, frameName: String, services: AppServices) {
         self.services = services
-        let host = NSHostingController(rootView: content)
-        host.sizingOptions = []
+        // The host overwrites the minimum size of the window, so it has to come from the content.
+        let host = NSHostingController(
+            rootView: content.frame(minWidth: minimumSize.width, minHeight: minimumSize.height)
+        )
+        host.sizingOptions = [.minSize]
         host.sceneBridgingOptions = [.toolbars]
         window = ShortcutWindow(contentViewController: host)
         super.init()
@@ -26,7 +29,6 @@ final class HostedWindow: NSObject, NSWindowDelegate {
         window.isRestorable = false
         window.tabbingMode = .disallowed
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
-        window.contentMinSize = minimumSize
         window.setContentSize(size)
         window.center()
         // Frames are stored in the standard defaults, which a sandboxed run must not touch.
@@ -40,12 +42,7 @@ final class HostedWindow: NSObject, NSWindowDelegate {
 
     func show() {
         services.annotation.uncoverWindows()
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        // Activation can be refused when another app is in use, for example after stopping with the global shortcut.
-        window.orderFrontRegardless()
-        window.makeKeyAndOrderFront(nil)
-        // Last, because an app without a visible window is not activated.
-        NSApp.activate()
+        window.bringToFront()
         services.captureExclusions.add(window)
     }
 
@@ -56,8 +53,11 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         services.captureExclusions.remove(window)
         didClose()
-        // The view holds on to the owner of this window.
-        Task { window.contentViewController = nil }
+        // The view, which the toolbar holds too, keeps the owner of this window alive.
+        Task {
+            window.toolbar = nil
+            window.contentViewController = nil
+        }
     }
 }
 
