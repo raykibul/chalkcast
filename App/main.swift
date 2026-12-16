@@ -1,3 +1,3 @@
 import AppShell
 
-ChalkcastApp.main()
+ChalkcastApp.main(makeUpdater: { SparkleUpdater() })
