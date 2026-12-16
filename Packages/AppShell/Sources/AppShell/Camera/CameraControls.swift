@@ -1,8 +1,91 @@
+import AppKit
+import CameraKit
+import PlatformKit
 import SwiftUI
 
-/// Camera section of the control bar.
+/// Camera section of the control bar: shows or hides the bubble, with the common choices in a popup.
 struct CameraControls: View {
     let services: AppServices
+    @State private var showsOptions = false
 
-    var body: some View { EmptyView() }
+    var body: some View {
+        let camera = services.camera
+        ControlBarButton(
+            camera.isOn ? "Hide camera" : "Show camera",
+            systemImage: icon,
+            hint: services.hotkeys.shortcutDescription(for: .toggleCamera),
+            isSelected: camera.isOn,
+            action: camera.toggle
+        )
+        .accessibilityValue(camera.statusDescription ?? "")
+        ControlBarButton("Camera options", isSelected: showsOptions) {
+            showsOptions.toggle()
+        } icon: {
+            Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
+        }
+        .controlBarPopup(isPresented: $showsOptions) {
+            CameraOptions(services: services)
+        }
+    }
+
+    private var icon: String {
+        switch services.camera.status {
+        case .disconnected, .noCamera, .failed: "person.crop.circle.badge.exclamationmark"
+        default: "person.crop.circle"
+        }
+    }
+}
+
+/// Content of the popup.
+struct CameraOptions: View {
+    let services: AppServices
+
+    var body: some View {
+        let settings = services.settings
+        VStack(alignment: .leading, spacing: 14) {
+            if let status = services.camera.statusDescription {
+                Label(status, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+            }
+            group("Background") {
+                BackgroundModePicker(settings: settings).filledSegments()
+                switch settings.backgroundMode {
+                case .blur: BlurStrengthSlider(camera: services.camera, settings: settings).labelsHidden()
+                case .replace: ReplacementPicker(camera: services.camera, settings: settings).labelsHidden()
+                case .none, .remove: EmptyView()
+                }
+            }
+            group("Shape") { BubbleShapePicker(settings: settings).filledSegments() }
+            group("Size") { BubbleSizePicker(settings: settings).filledSegments() }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(4)
+        .frame(width: 276)
+    }
+
+    private func group(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            content()
+        }
+    }
+}
+
+extension View {
+    /// Segmented controls as wide as their container, where the system can do that.
+    @ViewBuilder fileprivate func filledSegments() -> some View {
+        if #available(macOS 26, *) { buttonSizing(.flexible) } else { self }
+    }
+}
+
+extension CameraCoordinator {
+    /// What is wrong, if anything.
+    var statusDescription: String? {
+        switch status {
+        case .off, .starting, .running: nil
+        case .disconnected: "Waiting for the camera to be reconnected"
+        case .noCamera: "No camera connected"
+        case .failed: "The camera stopped working"
+        }
+    }
 }

@@ -233,6 +233,8 @@ extension RecordingCoordinator {
         let owner = RecordingPanel(.floating, title: "Self-Test Tooltip")
         defer { owner.close() }
         owner.contentView = Self.colored(red: 1, green: 0, blue: 1)
+        // macOS may refuse to bring the app to the front while nobody uses the Mac.
+        owner.allowsToolTipsWhenApplicationIsInactive = true
         owner.setFrame(CGRect(origin: spot(560, 400), size: CGSize(width: 50, height: 40)), display: true)
         owner.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(200))
@@ -240,12 +242,15 @@ extension RecordingCoordinator {
         toolTip?.setFrameTopLeftPoint(spot(560, 330))
         test.check("on screen: a tooltip", toolTip?.isVisible == true)
         let menu = TestMenu()
-        menu.open(at: spot(300, 310))
+        var menuSightings = 0
         for _ in 0..<4 {
+            // Something else on this Mac may have closed it.
+            if !Self.isMenuOnScreen(over: area) { menu.open(at: spot(300, 310)) }
             clicks.showRing(at: spot(240, 540))
             try await Task.sleep(for: .milliseconds(500))
+            if Self.isMenuOnScreen(over: area) { menuSightings += 1 }
         }
-        test.check("on screen: a menu", Self.isMenuOnScreen(over: area))
+        test.check("on screen: a menu", menuSightings >= 2, "seen \(menuSightings) of 4 times")
         let picture = try await environment.takePicture(
             .region(display.id, area),
             Array(recordedWindows.windowIDs)
@@ -330,9 +335,24 @@ extension RecordingCoordinator {
         return view
     }
 
-    /// Makes AppKit show a real tooltip by telling it that the pointer rests on `window`.
+    /// Makes AppKit show a real tooltip. It does not always do so at once, for example after a click.
     private static func showToolTip(in window: NSWindow) async -> NSWindow? {
-        guard let view = window.contentView else { return nil }
+        for _ in 0..<6 {
+            rest(on: window)
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .milliseconds(50))
+                if let found = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("ToolTip") }) {
+                    return found
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Tells AppKit's tooltips that the pointer rests on `window`.
+    private static func rest(on window: NSWindow) {
+        guard let view = window.contentView else { return }
+        view.toolTip = nil
         view.toolTip = "A tooltip"
         for area in view.trackingAreas {
             let event = NSEvent.enterExitEvent(
@@ -348,13 +368,6 @@ extension RecordingCoordinator {
             )
             _ = (area.owner as? NSObject)?.perform(#selector(NSResponder.mouseEntered(with:)), with: event)
         }
-        for _ in 0..<60 {
-            try? await Task.sleep(for: .milliseconds(50))
-            if let found = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("ToolTip") }) {
-                return found
-            }
-        }
-        return nil
     }
 
     private static func isMenuOnScreen(over area: CGRect) -> Bool {

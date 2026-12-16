@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SwiftData
 import Testing
 
 @testable import LibraryKit
@@ -20,11 +21,41 @@ import Testing
         store = try Self.makeStore(root, storeURL: nil)
     }
 
-    private static func makeStore(_ root: TemporaryFolder, storeURL: URL?) throws -> LibraryStore {
+    private static func makeStore(
+        _ root: TemporaryFolder,
+        storeURL: URL?,
+        save: @escaping (ModelContext) throws -> Void = { try $0.save() }
+    ) throws -> LibraryStore {
         let trash = root("Trash")
-        return try LibraryStore(folder: root("Library"), storeURL: storeURL, thumbnailFolder: root("Thumbnails")) {
+        return try LibraryStore(
+            folder: root("Library"),
+            storeURL: storeURL,
+            thumbnailFolder: root("Thumbnails"),
+            saveContext: save
+        ) {
             try FileManager.default.moveItem(at: $0, to: trash.appending(path: $0.lastPathComponent))
         }
+    }
+
+    private func range(_ start: Double, _ end: Double) -> CMTimeRange {
+        CMTimeRange(
+            start: CMTime(seconds: start, preferredTimescale: 600),
+            end: CMTime(seconds: end, preferredTimescale: 600)
+        )
+    }
+
+    private var presentPaths: [String] { store.recordings.filter { !$0.isMissing }.map(\.filePath) }
+
+    /// A missing "Algebra" and a present recording whose file has taken that name.
+    private func missingAndReal() async throws -> (missing: RecordingItem, real: RecordingItem) {
+        let missing = try await store.add(try await movie("Algebra.mp4", frames: 60))
+        let real = try await store.add(try await movie("Final.mp4", frames: 90))
+        try files.removeItem(at: missing.url)
+        _ = try await store.rescan()
+        try store.rename(real, to: "Algebra")
+        #expect(missing.isMissing)
+        #expect(missing.filePath == real.filePath)
+        return (missing, real)
     }
 
     /// Each movie gets its own length, so that contents differ.
@@ -137,6 +168,97 @@ import Testing
         #expect(throws: NoTrash.self) { try store.delete(item) }
         #expect(store.recordings.count == 1)
         #expect(exists("a.mp4"))
+    }
+
+    // MARK: Files that belong to another recording
+
+    @Test func deletingAMissingEntryLeavesTheFileWithItsName() async throws {
+        let (missing, real) = try await missingAndReal()
+        try store.delete(missing)
+        #expect(store.recordings.map(\.id) == [real.id])
+        #expect(exists("Algebra.mp4"))
+        #expect(try files.contentsOfDirectory(atPath: trash.path()).isEmpty)
+    }
+
+    @Test func aMissingEntryCannotTouchTheFileWithItsName() async throws {
+        let (missing, real) = try await missingAndReal()
+        let before = try Data(contentsOf: real.url)
+        #expect(throws: LibraryError.fileMissing) { try store.rename(missing, to: "Other") }
+        await #expect(throws: LibraryError.fileMissing) { try await store.trim(missing, keeping: range(0, 0.5)) }
+        await #expect(throws: LibraryError.fileMissing) { try await store.thumbnail(for: missing) }
+        #expect(try Data(contentsOf: real.url) == before)
+        #expect(try files.contentsOfDirectory(atPath: library.path()) == ["Algebra.mp4"])
+    }
+
+    @Test func namesSwappedInFinderAreNoticedBeforeARescan() async throws {
+        let first = try await store.add(try await movie("a.mp4", frames: 30))
+        let second = try await store.add(try await movie("b.mp4", frames: 60))
+        try move("a.mp4", "x.mp4")
+        try move("b.mp4", "a.mp4")
+        try move("x.mp4", "b.mp4")
+        for item in [first, second] {
+            let before = try Data(contentsOf: item.url)
+            #expect(throws: LibraryError.fileMissing) { try store.rename(item, to: "c") }
+            #expect(throws: LibraryError.fileMissing) { try store.delete(item) }
+            await #expect(throws: LibraryError.fileMissing) { try await store.trim(item, keeping: range(0, 0.5)) }
+            #expect(try Data(contentsOf: item.url) == before)
+        }
+        #expect(store.recordings.count == 2)
+        _ = try await store.rescan()
+        try store.delete(first)
+        #expect(try files.contentsOfDirectory(atPath: trash.path()) == ["b.mp4"])
+    }
+
+    @Test func aFileEditedInPlaceNeedsARescanFirst() async throws {
+        let item = try await store.add(try await movie("a.mp4"))
+        let other = try await movie("b.mp4", frames: 30, in: root.url)
+        let handle = try FileHandle(forWritingTo: item.url)
+        try handle.truncate(atOffset: 0)
+        try handle.write(contentsOf: Data(contentsOf: other))
+        try handle.close()
+        #expect(throws: LibraryError.fileChanged) { try store.delete(item) }
+        #expect(try await store.rescan() == RescanSummary(updated: 1))
+        try store.delete(item)
+        #expect(store.recordings.isEmpty)
+    }
+
+    @Test func aRestoredCopyStillCounts() async throws {
+        let item = try await store.add(try await movie("a.mp4"))
+        try files.copyItem(at: item.url, to: root("backup.mp4"))
+        try files.removeItem(at: item.url)
+        try files.copyItem(at: root("backup.mp4"), to: item.url)
+        try store.rename(item, to: "b")
+        #expect(exists("b.mp4"))
+    }
+
+    @Test func changingTheFolderNeverGivesOneFileToTwoEntries() async throws {
+        let (missing, real) = try await missingAndReal()
+        #expect(try await store.changeFolder(to: root("Other")) == RescanSummary())
+        #expect(missing.isMissing)
+        #expect(!real.isMissing)
+        #expect(presentPaths == [real.filePath])
+    }
+
+    @Test func renamingOrAddingOverALostNameTakesItOver() async throws {
+        let lost = try await store.add(try await movie("a.mp4"))
+        let other = try await store.add(try await movie("b.mp4", frames: 6))
+        try files.removeItem(at: lost.url)
+        try store.rename(other, to: "a")
+        #expect(lost.isMissing)
+        #expect(presentPaths == [other.filePath])
+
+        try files.removeItem(at: other.url)
+        let new = try await store.add(try await movie("a.mp4", frames: 7))
+        #expect(other.isMissing)
+        #expect(presentPaths == [new.filePath])
+    }
+
+    @Test func addingAFileRenamedInFinderFindsItsEntry() async throws {
+        let item = try await store.add(try await movie("a.mp4"))
+        try move("a.mp4", "b.mp4")
+        #expect(try await store.add(library.appending(path: "b.mp4")) === item)
+        #expect(item.title == "b")
+        #expect(store.recordings.count == 1)
     }
 
     // MARK: Rescan
@@ -294,6 +416,63 @@ import Testing
         #expect(try await store.thumbnail(for: item) != oldThumbnail)
         #expect(try files.contentsOfDirectory(atPath: library.path()) == ["a.mp4"])
         #expect(try await store.rescan() == RescanSummary())
+    }
+
+    @Test func aFileChangedDuringTheTrimIsNotReplaced() async throws {
+        let item = try await store.add(try await movie("a.mp4", frames: 90))
+        let target = item.url
+        let newer = try await movie("newer.mp4", frames: 45, in: root.url)
+        let content = try Data(contentsOf: newer)
+        await #expect(throws: LibraryError.fileChanged) {
+            // The last progress call comes when the trimmed movie is ready but not yet in place.
+            try await store.trim(item, keeping: range(0, 1)) { value in
+                if value == 1 { _ = try? FileManager.default.replaceItemAt(target, withItemAt: newer) }
+            }
+        }
+        #expect(try Data(contentsOf: target) == content)
+    }
+
+    @Test func aFailedSaveAfterATrimIsCaughtUpLater() async throws {
+        struct DiskFull: Error {}
+        final class Switch { var fails = false }
+        let database = root("Support/library.store")
+        let saving = Switch()
+        let store = try Self.makeStore(root, storeURL: database) {
+            if saving.fails { throw DiskFull() }
+            try $0.save()
+        }
+        let item = try await store.add(try await movie("a.mp4", frames: 90))
+        saving.fails = true
+        let result = try await store.trim(item, keeping: range(1, 3))
+        #expect(abs(result.duration - 2) < 0.05)
+        #expect(abs(item.duration - 2) < 0.05)
+
+        // Quitting now: the database still describes the old file.
+        let relaunched = try Self.makeStore(root, storeURL: database)
+        let stale = try #require(relaunched.recordings.first)
+        #expect(abs(stale.duration - 3) < 0.05)
+        await #expect(throws: LibraryError.fileMissing) { try await relaunched.trim(stale, keeping: range(1, 3)) }
+        #expect(abs(try await Inspect.duration(of: item.url) - 2) < 0.05)
+        #expect(try await relaunched.rescan() == RescanSummary(updated: 1))
+        #expect(abs(stale.duration - 2) < 0.05)
+    }
+
+    @Test func aRescanSavesWhatATrimCouldNot() async throws {
+        struct DiskFull: Error {}
+        final class Switch { var fails = false }
+        let database = root("Support/library.store")
+        let saving = Switch()
+        let store = try Self.makeStore(root, storeURL: database) {
+            if saving.fails { throw DiskFull() }
+            try $0.save()
+        }
+        let item = try await store.add(try await movie("a.mp4", frames: 90))
+        saving.fails = true
+        try await store.trim(item, keeping: range(1, 3))
+        saving.fails = false
+        #expect(try await store.rescan() == RescanSummary())
+        let relaunched = try Self.makeStore(root, storeURL: database)
+        #expect(abs(try #require(relaunched.recordings.first).duration - 2) < 0.05)
     }
 
     @Test func cancelledOrOvertakenTrimLeavesTheOriginal() async throws {

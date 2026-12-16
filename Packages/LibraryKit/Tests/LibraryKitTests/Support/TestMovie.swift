@@ -1,5 +1,4 @@
 import AVFoundation
-import CoreImage
 import Foundation
 
 @testable import LibraryKit
@@ -53,14 +52,6 @@ struct TestMovie: Sendable {
             ]
         )
         video.transform = transform
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
-            assetWriterInput: video,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: Int(size.width),
-                kCVPixelBufferHeightKey as String: Int(size.height),
-            ]
-        )
         writer.add(video)
         let audio = tones.map { tone in
             let input = AVAssetWriterInput(
@@ -73,7 +64,7 @@ struct TestMovie: Sendable {
             writer.add(input)
             return input
         }
-        guard writer.startWriting() else { throw writer.error! }
+        guard writer.startWriting() else { throw failure(of: writer) }
         writer.startSession(atSourceTime: .zero)
 
         // Feeds whichever input is ready, as the writer wants its tracks interleaved.
@@ -81,10 +72,10 @@ struct TestMovie: Sendable {
         var audioPosition = [Int](repeating: 0, count: tones.count)
         let audioLength = Int(duration * 48_000)
         while frame < frameCount || audioPosition.contains(where: { $0 < audioLength }) {
-            guard writer.status == .writing else { throw writer.error! }
+            guard writer.status == .writing else { throw failure(of: writer) }
             var wrote = false
             if frame < frameCount, video.isReadyForMoreMediaData {
-                guard video.append(try sample(frame, pool: adaptor.pixelBufferPool!)) else { throw writer.error! }
+                guard video.append(try sample(frame)) else { throw failure(of: writer) }
                 frame += 1
                 if frame == frameCount { video.markAsFinished() }
                 wrote = true
@@ -92,7 +83,9 @@ struct TestMovie: Sendable {
             for (index, tone) in tones.enumerated()
             where audioPosition[index] < audioLength && audio[index].isReadyForMoreMediaData {
                 let count = min(4_800, audioLength - audioPosition[index])
-                audio[index].append(try sound(tone, from: audioPosition[index], count: count))
+                guard audio[index].append(try sound(tone, from: audioPosition[index], count: count)) else {
+                    throw failure(of: writer)
+                }
                 audioPosition[index] += count
                 if audioPosition[index] == audioLength { audio[index].markAsFinished() }
                 wrote = true
@@ -101,15 +94,17 @@ struct TestMovie: Sendable {
         }
         writer.endSession(atSourceTime: CMTime(seconds: duration, preferredTimescale: 600))
         await writer.finishWriting()
-        guard writer.status == .completed else { throw writer.error! }
+        guard writer.status == .completed else { throw failure(of: writer) }
         return url
     }
+
+    private func failure(of writer: AVAssetWriter) -> any Error { writer.error ?? MissingValue() }
 
     /// A white bar, a black bar, then ten bars for the bits of the number.
     static func bars(for number: Int) -> [Bool] { [true, false] + (0..<10).map { number >> $0 & 1 == 1 } }
 
-    private func sample(_ number: Int, pool: CVPixelBufferPool) throws -> CMSampleBuffer {
-        let picture = try picture(number, pool: pool)
+    private func sample(_ number: Int) throws -> CMSampleBuffer {
+        let picture = try picture(number)
         let start = CMTime(seconds: time(ofFrame: number), preferredTimescale: 600)
         let next = number + 1 < frameCount ? time(ofFrame: number + 1) : duration
         let timing = CMSampleTimingInfo(
@@ -124,10 +119,12 @@ struct TestMovie: Sendable {
         )
     }
 
-    private func picture(_ number: Int, pool: CVPixelBufferPool) throws -> CVPixelBuffer {
+    /// Makes its own buffers. A pixel buffer adaptor's pool sometimes returned none, which crashed whole test runs.
+    private func picture(_ number: Int) throws -> CVPixelBuffer {
         var made: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-        let buffer = made!
+        let attributes = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA, attributes, &made)
+        let buffer = try require(made)
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
         let (width, height) = (CVPixelBufferGetWidth(buffer), CVPixelBufferGetHeight(buffer))
@@ -208,13 +205,24 @@ enum Inspect {
         var found: [(Int, Double)] = []
         while let sample = output.copyNextSampleBuffer() {
             guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
-            let image = CIContext().createCGImage(
-                CIImage(cvPixelBuffer: buffer),
-                from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer))
-            )!
-            found.append((number(in: image), CMSampleBufferGetPresentationTimeStamp(sample).seconds))
+            found.append((number(in: buffer), CMSampleBufferGetPresentationTimeStamp(sample).seconds))
         }
+        if reader.status == .failed { throw reader.error ?? MissingValue() }
         return found
+    }
+
+    /// Reads the middle of each bar, halfway down the picture.
+    private static func number(in buffer: CVPixelBuffer) -> Int {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let row = CVPixelBufferGetBaseAddress(buffer)!
+            .advanced(by: CVPixelBufferGetHeight(buffer) / 2 * CVPixelBufferGetBytesPerRow(buffer))
+        let (width, count) = (CVPixelBufferGetWidth(buffer), TestMovie.bars(for: 0).count)
+        return (0..<10).reduce(0) { number, bit in
+            let x = (2 * (bit + 2) + 1) * width / (2 * count)
+            // The green byte of a BGRA pixel.
+            return number | (row.load(fromByteOffset: x * 4 + 1, as: UInt8.self) > 127 ? 1 << bit : 0)
+        }
     }
 
     private static func number(in image: CGImage) -> Int {

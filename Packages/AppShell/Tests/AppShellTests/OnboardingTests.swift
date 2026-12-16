@@ -82,14 +82,17 @@ import Testing
     @Test func reopeningWaitsForTheOldProcess() async throws {
         let marker = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: marker) }
+        // Runs until its input is closed.
         let old = Process()
-        old.executableURL = URL(filePath: "/bin/sleep")
-        old.arguments = ["1"]
+        let input = Pipe()
+        old.executableURL = URL(filePath: "/bin/cat")
+        old.standardInput = input
         try old.run()
         let waiter = Relauncher.waiter(for: old.processIdentifier, thenRun: ["/usr/bin/touch", marker.path])
         try waiter.run()
         try await Task.sleep(for: .milliseconds(500))
         #expect(!FileManager.default.fileExists(atPath: marker.path))
+        try input.fileHandleForWriting.close()
         for _ in 0..<200 where waiter.isRunning { try await Task.sleep(for: .milliseconds(20)) }
         #expect(FileManager.default.fileExists(atPath: marker.path))
     }

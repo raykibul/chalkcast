@@ -86,7 +86,7 @@ struct BubbleGeometry                       // snap, clamp, resize math
 enum CameraDevices
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
 final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread
-final class CameraBubbleView: NSView        // CAMetalLayer, shape mask
+final class CameraBubbleView: NSView        // CAMetalLayer, shape mask; isVisible(at:) for letting clicks through
 ```
 
 ## LibraryKit
@@ -113,7 +113,7 @@ enum LibraryError: LocalizedError
 
 Shared pieces that every feature in `AppShell` uses:
 
-- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`, and take back there what must not last in `quitWasRefused()`, which is called when a later feature keeps the app running; a question may be asked there, since `uncoverWindows()` was called before.
+- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`, where a question may be asked, since `uncoverWindows()` was called before. If a later feature then keeps the app running, `quitWasRefused()` is called.
 - Never call `runModal()` from a `Task` or `DispatchQueue.main`: it blocks the main queue, so `quit()` cannot finish until the dialog is answered. Use `beginSheetModal(for:)` or `begin`, or, if it has to be modal, start it with `RunLoop.main.perform`.
 - `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
 - In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:content:)` instead of menus and popovers, which take the keyboard from the canvas. Each feature's controls view should return its buttons without a container, or nothing.
@@ -123,4 +123,5 @@ Shared pieces that every feature in `AppShell` uses:
 - `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
 - `OnboardingController.ask(for:)` is the one way to ask macOS for a permission; call it only when a button was pressed. `quitAndReopen()` saves a running recording and keeps the launch options.
 - In a sandbox nothing is granted until `PermissionsManager.request(_:)` is called, which then grants without asking macOS. Only with `--real-screen` is the status of screen recording the real one.
+- `AppServices.camera`: `toggle()`, `isOn`, `status`, and `pipeline` for other consumers of the camera picture. In a sandbox, setting `cameraID` to `"photo"` shows a photo of a person, which the background effects need.
 - `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true. Each feature has 120 s; after that the app ends itself.
