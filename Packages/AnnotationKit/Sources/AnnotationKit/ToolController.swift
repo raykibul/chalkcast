@@ -297,9 +297,11 @@ public final class ToolController {
 
     // MARK: Document actions
 
-    /// Finishes typing first, so undo right after typing removes the new text.
+    /// Finishes typing first, so undo right after typing removes the new text. During an unfinished gesture it only
+    /// drops that gesture.
     public func undo() {
-        endInteraction()
+        if cancelGesture() { return }
+        commitText()
         document.undo()
     }
 

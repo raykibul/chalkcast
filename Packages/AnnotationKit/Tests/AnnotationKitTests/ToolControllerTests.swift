@@ -103,6 +103,20 @@ import Testing
         #expect(!controller.perform(.exit))
     }
 
+    @Test func undoDuringAStrokeOnlyDropsThatStroke() {
+        controller.drag(point(0, 0), point(50, 0))
+        let before = figures
+        controller.pointerDown(PointerInput(location: point(0, 50), timestamp: 1))
+        controller.pointerMoved(PointerInput(location: point(50, 50), timestamp: 1.1))
+        controller.undo()
+        #expect(controller.liveContent.figures.isEmpty)
+        #expect(figures == before)
+        controller.pointerUp(PointerInput(location: point(60, 50), timestamp: 1.2))
+        #expect(figures == before)
+        controller.undo()
+        #expect(figures.isEmpty)
+    }
+
     // MARK: Strokes that disappear
 
     @Test func laserFadesAndStaysOutOfHistory() {
