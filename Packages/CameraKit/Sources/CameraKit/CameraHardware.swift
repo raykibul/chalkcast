@@ -115,9 +115,9 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
     /// Cameras that can do 60 fps would otherwise double the work.
     private static func limitFrameRate(of device: AVCaptureDevice) {
         let thirty = CMTime(value: 1, timescale: 30)
+        // A duration outside the supported ranges raises an exception, and some cameras only offer 30.00003 fps.
         let supportsThirty = device.activeFormat.videoSupportedFrameRateRanges.contains {
-            // Some cameras report 30.00003 fps.
-            $0.minFrameRate <= 30.01 && $0.maxFrameRate >= 29.99 && $0.minFrameDuration <= thirty
+            $0.minFrameDuration <= thirty && $0.maxFrameDuration >= thirty
         }
         guard supportsThirty, (try? device.lockForConfiguration()) != nil else { return }
         device.activeVideoMinFrameDuration = thirty
