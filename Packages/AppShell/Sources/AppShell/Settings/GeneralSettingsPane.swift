@@ -13,6 +13,7 @@ struct GeneralSettingsPane: View {
                 Toggle("Show in Dock", isOn: $settings.showsInDock)
                 Toggle("Show control bar", isOn: $settings.showsControlBar)
             }
+            if services.updates.isAvailable { Section { AutomaticUpdatesToggle(updates: services.updates) } }
             Section("Recordings") { LibraryFolderRow(services: services) }
             Section {
                 LabeledContent {

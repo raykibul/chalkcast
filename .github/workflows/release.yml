@@ -1,0 +1,71 @@
+name: Release
+# Manual only: macOS runners use private-repo minutes at a 10x rate. Publishes nothing; see docs/releasing.md.
+on:
+  workflow_dispatch:
+    inputs:
+      without_updates:
+        description: Build although the app has no feed for updates
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency: release
+jobs:
+  dmg:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Import the certificate
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: |
+          if [[ -z "$DEVELOPER_ID_P12" ]]; then
+            echo "::error::The secret DEVELOPER_ID_P12 is missing. See docs/releasing.md."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(uuidgen)
+          base64 --decode <<<"$DEVELOPER_ID_P12" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$DEVELOPER_ID_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          rm "$RUNNER_TEMP/certificate.p12"
+      - run: make lint
+      - run: make test
+      - run: make test-scripts
+      - name: Build, notarize and check the DMG
+        env:
+          UPDATES: ${{ inputs.without_updates && 'off' || '' }}
+          NOTARY_KEY_TEXT: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: |
+          export NOTARY_KEY="$RUNNER_TEMP/notary.p8"
+          printf '%s\n' "$NOTARY_KEY_TEXT" > "$NOTARY_KEY"
+          make notarize
+      - name: Make the feed entry
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          mkdir dist
+          cp build/Chalkcast-*.dmg dist/
+          if [[ -n "$SPARKLE_PRIVATE_KEY" ]]; then
+            build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast --ed-key-file - dist <<<"$SPARKLE_PRIVATE_KEY"
+          fi
+          ditto -c -k --keepParent build/Chalkcast.xcarchive/dSYMs dist/dSYMs.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Chalkcast
+          path: dist
+          if-no-files-found: error
+      - name: Remove the credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/notary.p8" "$RUNNER_TEMP/certificate.p12"
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
