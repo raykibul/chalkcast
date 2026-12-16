@@ -138,6 +138,28 @@ struct CameraBubbleViewTests {
         view.renderer?.setVisible(false)
     }
 
+    @Test func onlyVisiblePartsBelongToTheMouse() throws {
+        let view = CameraBubbleView(frame: NSRect(x: 0, y: 0, width: 180, height: 180))
+        #expect(!view.isVisible(at: CGPoint(x: 90, y: 90)), "empty")
+
+        let red = Pixel(red: 220, green: 30, blue: 30)
+        view.display(CameraFrame(pixelBuffer: picture { _, _ in red }, time: .zero))
+        for (x, y) in [(90, 90), (2, 90), (90, 177), (30, 30)] { #expect(view.isVisible(at: CGPoint(x: x, y: y))) }
+        for (x, y) in [(3, 3), (177, 3), (20, 20), (-5, 90), (90, 200)] {
+            #expect(!view.isVisible(at: CGPoint(x: x, y: y)), "outside the circle at \(x), \(y)")
+        }
+        view.shape = .roundedRect
+        #expect(view.isVisible(at: CGPoint(x: 20, y: 20)) && !view.isVisible(at: CGPoint(x: 1, y: 1)))
+
+        // A person in the lower half and a transparent room. The picture's middle 180 columns are shown.
+        let cutOut = picture { x, y in y >= 90 && (140..<180).contains(x) ? red : .clear }
+        view.display(CameraFrame(pixelBuffer: cutOut, time: .zero))
+        #expect(view.isVisible(at: CGPoint(x: 90, y: 45)))
+        #expect(!view.isVisible(at: CGPoint(x: 90, y: 135)) && !view.isVisible(at: CGPoint(x: 150, y: 45)))
+        view.clear()
+        #expect(!view.isVisible(at: CGPoint(x: 90, y: 45)))
+    }
+
     @Test func followsAPipelineUntilDisconnected() async throws {
         let view = CameraBubbleView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         view.renderer?.setVisible(true)

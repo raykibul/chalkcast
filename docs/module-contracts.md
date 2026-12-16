@@ -86,7 +86,7 @@ struct BubbleGeometry                       // snap, clamp, resize math
 enum CameraDevices
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
 final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread
-final class CameraBubbleView: NSView        // CAMetalLayer, shape mask
+final class CameraBubbleView: NSView        // CAMetalLayer, shape mask; isVisible(at:) for letting clicks through
 ```
 
 ## LibraryKit
@@ -109,4 +109,5 @@ Shared pieces that every feature in `AppShell` uses:
 - Call `AnnotationCoordinator.uncoverWindows()` before showing a dialog or an ordinary window. It ends draw mode, in which the overlay catches every click, and hides a full-screen whiteboard, which would cover the window. Drawings and pages are kept.
 - `observeChanges(of:_:then:)` runs code again whenever observed state changes.
 - Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
+- `AppServices.camera`: `toggle()`, `isOn`, `status`, and `pipeline` for other consumers of the camera picture. In a sandbox, setting `cameraID` to `"photo"` shows a photo of a person, which the background effects need.
 - `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true. Each feature has 120 s; after that the app ends itself.

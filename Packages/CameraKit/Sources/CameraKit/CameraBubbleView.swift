@@ -61,6 +61,17 @@ public final class CameraBubbleView: NSView {
     /// Makes the bubble empty, for example after `CameraSourceEvent.disconnected`, so no frozen picture is left.
     public nonisolated func clear() { renderer?.show(nil) }
 
+    /// Whether the picture shows something at `point` (in this view's coordinates): false outside the shape, where a
+    /// removed background is transparent, and while the bubble is empty.
+    ///
+    /// The window server does not look at the transparency of a Metal layer: the whole window catches clicks, also where
+    /// nothing is drawn. Use this to set `NSWindow.ignoresMouseEvents` while the pointer moves.
+    public func isVisible(at point: CGPoint) -> Bool {
+        guard bounds.contains(point), let renderer else { return false }
+        let scale = renderer.layer.contentsScale
+        return renderer.isVisible(at: CGPoint(x: point.x * scale, y: (bounds.height - point.y) * scale))
+    }
+
     // MARK: Size
 
     public override func setFrameSize(_ newSize: NSSize) {

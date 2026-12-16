@@ -64,12 +64,15 @@ enum SettingKeys {
     static let bubbleCustomHeight = SettingKey<Double?>.optional("bubbleCustomHeight") {
         $0.map { $0.clamped(to: 120...10_000) }
     }
-    static let bubblePosition = SettingKey<BubblePosition?>.json("bubblePosition", nil) { value in
-        value.map {
-            BubblePosition(
-                displayUUID: $0.displayUUID,
-                center: CGPoint(x: $0.center.x.clamped(to: 0...1), y: $0.center.y.clamped(to: 0...1))
-            )
+    static let bubblePlacements = SettingKey<[BubblePlacement]>.json("bubblePlacements", []) { value in
+        // One per display, and no endless list for somebody who teaches in many rooms.
+        var displays: Set<String?> = []
+        return value.filter { displays.insert($0.displayUUID).inserted }.prefix(20).map {
+            var placement = $0
+            placement.center.x = $0.center.x.clamped(to: 0...1)
+            placement.center.y = $0.center.y.clamped(to: 0...1)
+            placement.customHeight = $0.customHeight.map { $0.clamped(to: 120...10_000) }
+            return placement
         }
     }
     static let mirrorsCamera = SettingKey<Bool>.plain("mirrorsCamera", false)

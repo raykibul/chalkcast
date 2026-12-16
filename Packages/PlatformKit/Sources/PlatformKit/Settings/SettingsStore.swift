@@ -235,10 +235,11 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.bubbleCustomHeight, \.bubbleCustomHeight) }
     }
 
-    /// Where the bubble was left; nil = the default corner.
-    public var bubblePosition: BubblePosition? {
-        get { read(SettingKeys.bubblePosition, \.bubblePosition) }
-        set { store(newValue, SettingKeys.bubblePosition, \.bubblePosition) }
+    /// Where and how large the bubble was left on each display, the display used last first. Empty = the default corner.
+    /// At most one per display: assigning an array with several keeps the first.
+    public var bubblePlacements: [BubblePlacement] {
+        get { read(SettingKeys.bubblePlacements, \.bubblePlacements) }
+        set { store(newValue, SettingKeys.bubblePlacements, \.bubblePlacements) }
     }
 
     /// Whether the bubble is mirrored. Off by default because the bubble is recorded as shown, and mirrored text (a
