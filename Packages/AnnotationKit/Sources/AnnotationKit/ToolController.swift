@@ -50,7 +50,7 @@ public final class ToolController {
         case none
         case stroke(StrokeBuilder)
         case shape(start: CGPoint)
-        case laser
+        case laser(trail: Figure.ID)
         case erase(last: CGPoint)
         case move(start: CGPoint, originals: [Figure])
         case resize(ResizeHandle, original: Figure, contentBox: CGRect, grabOffset: CGVector)
@@ -133,7 +133,7 @@ public final class ToolController {
         case .laser:
             let trail = newFigure(points: [point], at: input.timestamp)
             transients.append(TransientStroke(figure: trail, lifetime: laserLifetime, endedAt: input.timestamp))
-            gesture = .laser
+            gesture = .laser(trail: trail.id)
             hover = input.location
         case .eraser:
             gesture = .erase(last: input.location)
@@ -167,9 +167,9 @@ public final class ToolController {
             let points = [start, end].map { StrokePoint(location: $0, timestamp: input.timestamp) }
             if drawing == nil { drawing = newFigure(points: points, at: input.timestamp) }
             drawing?.points = points
-        case .laser:
+        case .laser(let trail):
             hover = location
-            extendLaser(to: location, at: input.timestamp)
+            extendLaser(trail, to: location, at: input.timestamp)
         case .erase(let last):
             hover = location
             gesture = .erase(last: location)
@@ -361,7 +361,10 @@ public final class ToolController {
         case .undo: undo()
         case .redo: redo()
         case .deleteSelection: deleteSelection()
-        case .nextPage, .previousPage: return false
+        case .nextPage, .previousPage:
+            // The page is about to change, so typed text goes to the page it was typed on.
+            endInteraction()
+            return false
         case .exit:
             if textSession != nil {
                 commitText()
@@ -427,13 +430,20 @@ public final class ToolController {
         }
     }
 
-    private func extendLaser(to location: CGPoint, at time: TimeInterval) {
-        guard var trail = transients.popLast() else { return }
+    private func extendLaser(_ id: Figure.ID, to location: CGPoint, at time: TimeInterval) {
+        let point = StrokePoint(location: location, timestamp: time)
+        guard let index = transients.firstIndex(where: { $0.id == id }) else {
+            // The pointer rested until the whole trail had faded: start a new one.
+            let trail = newFigure(points: [point], at: time)
+            transients.append(TransientStroke(figure: trail, lifetime: laserLifetime, endedAt: time))
+            gesture = .laser(trail: trail.id)
+            return
+        }
         // Points that have faded are dropped, so a laser held down for minutes stays cheap.
-        trail.figure.points.removeAll { $0.timestamp + trail.lifetime <= time }
-        trail.figure.points.append(StrokePoint(location: location, timestamp: time))
-        trail.endedAt = time
-        transients.append(trail)
+        let lifetime = transients[index].lifetime
+        transients[index].figure.points.removeAll { $0.timestamp + lifetime <= time }
+        transients[index].figure.points.append(point)
+        transients[index].endedAt = time
     }
 
     private func erase(from start: CGPoint, to end: CGPoint) {

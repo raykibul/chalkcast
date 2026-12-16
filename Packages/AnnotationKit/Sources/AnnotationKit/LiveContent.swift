@@ -14,11 +14,21 @@ public struct LiveContent: Sendable, Equatable {
     public struct LaserDot: Sendable, Equatable {
         public var center: CGPoint
         public var style: Figure.Style
+
+        public init(center: CGPoint, style: Figure.Style) {
+            self.center = center
+            self.style = style
+        }
     }
 
     public struct EraserRing: Sendable, Equatable {
         public var center: CGPoint
         public var radius: CGFloat
+
+        public init(center: CGPoint, radius: CGFloat) {
+            self.center = center
+            self.radius = radius
+        }
     }
 
     public init() {}

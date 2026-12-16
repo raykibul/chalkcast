@@ -54,8 +54,9 @@ public final class WhiteboardDocument {
         currentPageIndex < pages.count - 1 || !currentPage.canvas.figures.isEmpty
     }
 
-    /// Goes to the next page; after the last page it adds a new one. Pass `currentPage` on to
-    /// `ToolController.switchDocument(to:)` afterwards. Call `ToolController.commitText()` before.
+    /// Goes to the next page; after the last page it adds a new one. Afterwards pass `currentPage` to
+    /// `ToolController.switchDocument(to:)`. If the change did not come from a key that went through
+    /// `ToolController.perform(_:)`, call `commitText()` before, since text may be all there is on the page.
     public func goToNextPage() {
         guard canGoToNextPage else { return }
         if currentPageIndex == pages.count - 1 { pages.append(CanvasDocument()) }

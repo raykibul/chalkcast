@@ -124,6 +124,16 @@ import Testing
         #expect(controller.liveContent.transients[0].figure.points.count <= 81)
     }
 
+    @Test func laserGoesOnAfterAPause() {
+        controller.tool = .laser
+        controller.pointerDown(PointerInput(location: .zero, timestamp: 0))
+        controller.removeExpiredStrokes(at: 5)
+        #expect(controller.liveContent.transients.isEmpty)
+        controller.pointerMoved(PointerInput(location: point(5, 0), timestamp: 6))
+        controller.pointerMoved(PointerInput(location: point(9, 0), timestamp: 6.1))
+        #expect(controller.liveContent.transients.map(\.figure.points.count) == [2])
+    }
+
     @Test func fadePenDisappearsAfterItsLifetime() {
         controller.tool = .fadePen
         controller.fadePenLifetime = 3
@@ -324,6 +334,14 @@ import Testing
         #expect(figures.count == 1)
         #expect(other.canvas.figures.isEmpty)
         #expect(controller.document === other)
+    }
+
+    @Test func pageKeysCommitTextAndAreLeftToTheCaller() {
+        controller.tool = .text
+        controller.click(point(100, 100))
+        controller.updateText("A")
+        #expect(!controller.perform(.nextPage))
+        #expect(figures.count == 1)
     }
 
     @Test func drawModeKeys() {

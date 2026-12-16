@@ -28,8 +28,10 @@ public struct StrokeOutline: Sendable {
     /// A filled convex area.
     public init(convexPolygon points: [CGPoint]) { pieces = [.polygon(points)] }
 
-    /// A line through samples; corners are rounded.
-    public init(samples: [Sample], isClosed: Bool = false) { append(samples, isClosed: isClosed) }
+    /// A line through samples; corners are rounded. With `isSmooth`, an open line becomes a curve.
+    public init(samples: [Sample], isClosed: Bool = false, isSmooth: Bool = false) {
+        append(isSmooth && !isClosed ? Self.smoothed(samples) : samples, isClosed: isClosed)
+    }
 
     /// Filled circles, such as the dots of a board.
     public init(discs: [Sample]) { pieces = discs.map(Piece.disc) }
