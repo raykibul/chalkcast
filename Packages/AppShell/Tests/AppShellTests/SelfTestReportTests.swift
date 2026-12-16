@@ -5,6 +5,18 @@ import Testing
 @testable import AppShell
 
 @Suite struct SelfTestReportTests {
+    @Test func aSkippedStepDoesNotCountAsPassed() throws {
+        let sandbox = try Sandbox()
+        let report = SelfTestReport(folder: sandbox.folder) {}
+        report.add(.init(feature: "Library", name: "typing", reason: "the app was not activated"))
+        #expect(report.finish(isComplete: true) == 1)
+        let written = try String(contentsOf: sandbox.folder.appending(path: "report.json"), encoding: .utf8)
+        #expect(written.contains("\"skipped\" : [") && written.contains("typing"))
+        #expect(written.contains("\"checks\" : ["))
+        report.add(.init(feature: "Library", name: "opens", passed: true, detail: ""))
+        #expect(report.finish(isComplete: true) == 0)
+    }
+
     @Test func everyFeatureHasItsOwnTimeLimit() async throws {
         let sandbox = try Sandbox()
         let quits = Atomic(0)

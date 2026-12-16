@@ -65,4 +65,25 @@ import Testing
         #expect(log.terminations == 0)
         #expect(log.preparations == 1)
     }
+
+    @Test func quittingAgainRemindsOfAnOpenQuestion() async {
+        var reminders = 0
+        var answer: CheckedContinuation<Bool, Never>?
+        let controller = QuitController {
+            await withCheckedContinuation { answer = $0 }
+        } remind: {
+            reminders += 1
+        } terminate: {
+        }
+        var replies: [Bool] = []
+        _ = controller.shouldTerminate { replies.append($0) }
+        await wait { answer != nil }
+        controller.quit()
+        #expect(reminders == 1)
+        #expect(controller.shouldTerminate { replies.append($0) } == .terminateCancel)
+        #expect(reminders == 2)
+        answer?.resume(returning: false)
+        await wait { !replies.isEmpty }
+        #expect(replies == [false])
+    }
 }
