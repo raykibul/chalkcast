@@ -1,11 +1,12 @@
 import Accelerate
 import CoreVideo
+import Foundation
 
 /// Blends each mask with the one before to calm flicker at hair and shoulders, and turns "nobody there" into a truly
 /// empty mask. Used from the pipeline queue only.
 final class MaskSmoother {
-    /// Share of the newest mask in the result (spec 7.2).
-    static let newWeight = 0.7
+    /// Share of the previous mask in the result when it is one frame old (spec 7.2: 0.7 new, 0.3 previous).
+    static let previousWeight = 0.3
     /// The model leaves faint noise when nobody is in the picture. Unless at least this share of the mask is confidently
     /// "person", the whole mask counts as empty.
     static let minimumPersonShare = 0.002
@@ -19,16 +20,18 @@ final class MaskSmoother {
         spare = nil
     }
 
-    /// Takes in a new mask; nil means nobody was found.
-    func update(with newMask: CVPixelBuffer?) {
+    /// Takes in a new mask; nil means nobody was found. After `elapsedFrames` frames the previous mask counts as little
+    /// as if there had been a new one for each of them, so outlines do not trail longer when masks are computed less often.
+    func update(with newMask: CVPixelBuffer?, elapsedFrames: Int = 1) {
+        let previousShare = pow(Self.previousWeight, Double(max(elapsedFrames, 1)))
         guard let newMask, Self.containsPerson(newMask) else {
-            blend(nil)
+            blend(nil, previousShare: previousShare)
             return
         }
-        blend(newMask)
+        blend(newMask, previousShare: previousShare)
     }
 
-    private func blend(_ new: CVPixelBuffer?) {
+    private func blend(_ new: CVPixelBuffer?, previousShare: Double) {
         let reference = new ?? mask
         guard let reference else { return }
         let width = CVPixelBufferGetWidth(reference)
@@ -37,7 +40,7 @@ final class MaskSmoother {
 
         guard let output = spare ?? Self.makeMask(width: width, height: height) else { return }
         // Without a history the new mask counts fully, so the person does not fade in on the first frame.
-        let newShare = mask == nil ? 256 : Int((Self.newWeight * 256).rounded())
+        let newShare = mask == nil ? 256 : 256 - Int((previousShare * 256).rounded())
         // Weights for the new and the previous mask; a missing one gets weight 0 and any valid buffer.
         let weights: [Int16] = [new == nil ? 0 : Int16(newShare), mask == nil ? 0 : Int16(256 - newShare)]
         Self.withPlane(new ?? reference, readOnly: true) { newPlane in

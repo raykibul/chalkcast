@@ -7,6 +7,7 @@ final class FrameProcessor {
         var effect: BackgroundEffect = .none
         var isMirrored = false
         var quality: SegmentationQuality = .automatic
+        var maskInterval: MaskInterval = .everySecondFrame
     }
 
     struct Output {
@@ -17,13 +18,21 @@ final class FrameProcessor {
 
     /// One frame at 30 fps. A slower frame makes the next one reuse its mask (spec 7.2).
     static let frameBudget = Duration.milliseconds(33)
+    /// When segmentation fails, the last mask is used for this many frames at most.
+    static let maximumMaskAge = 3
+    /// Older masks are never used, for example after a time without consumers.
+    static let maximumMaskDuration = Duration.milliseconds(500)
 
     private let segmenter: any PersonSegmenting
     private let now: () -> ContinuousClock.Instant
     private let prefersFastQuality: () -> Bool
     private let smoother = MaskSmoother()
     private let compositor = EffectCompositor()
-    private var skipsNextMask = false
+    /// When the last successful segmentation began; nil when there is no current mask. The mask itself can be empty.
+    private var lastMaskTime: ContinuousClock.Instant?
+    private var framesSinceMask = 0
+    private var lastMaskWasSlow = false
+    private var isFailing = false
     private var framesUntilQualityCheck = 0
 
     init(
@@ -46,24 +55,34 @@ final class FrameProcessor {
 
     /// Forgets the previous mask; call when the picture jumps, such as after switching cameras.
     func reset() {
-        smoother.reset()
-        skipsNextMask = false
+        forgetMask()
         framesUntilQualityCheck = 0
+    }
+
+    private func forgetMask() {
+        smoother.reset()
+        lastMaskTime = nil
+        framesSinceMask = 0
+        lastMaskWasSlow = false
     }
 
     func process(_ picture: CVPixelBuffer, settings: Settings) -> Output {
         let start = now()
         var reusedMask = false
         if settings.effect.needsMask {
-            if skipsNextMask, smoother.mask != nil {
+            if let lastMaskTime, start - lastMaskTime > Self.maximumMaskDuration { forgetMask() }
+            updateQuality(settings.quality)
+            framesSinceMask += 1
+            // At any interval above 1 the frame after a slow one reuses its mask anyway.
+            let interval = max(settings.maskInterval.frames, lastMaskWasSlow ? 2 : 1)
+            if lastMaskTime != nil, framesSinceMask < interval {
                 reusedMask = true
             } else {
-                updateQuality(settings.quality)
-                updateMask(for: picture)
+                updateMask(for: picture, at: start)
             }
-        } else if smoother.mask != nil {
+        } else if lastMaskTime != nil {
             // A mask from before the effect was off would be in the wrong place when it is switched on again.
-            smoother.reset()
+            forgetMask()
         }
         let result = compositor.render(
             picture,
@@ -72,17 +91,24 @@ final class FrameProcessor {
             mirrored: settings.isMirrored
         )
         let duration = now() - start
-        // Only ever one frame in a row, so the outline keeps following the person on a slow Mac.
-        skipsNextMask = settings.effect.needsMask && !reusedMask && duration > Self.frameBudget
+        if !reusedMask { lastMaskWasSlow = duration > Self.frameBudget }
         return Output(pixelBuffer: result, duration: duration, reusedMask: reusedMask)
     }
 
-    private func updateMask(for picture: CVPixelBuffer) {
+    private func updateMask(for picture: CVPixelBuffer, at time: ContinuousClock.Instant) {
         do {
-            smoother.update(with: try segmenter.mask(for: picture))
+            smoother.update(with: try segmenter.mask(for: picture), elapsedFrames: framesSinceMask)
+            lastMaskTime = time
+            framesSinceMask = 0
+            isFailing = false
         } catch {
-            // Keep the previous mask; without one the frame counts as empty.
-            log.error("Segmentation failed: \(error.localizedDescription, privacy: .public)")
+            if !isFailing {
+                log.error("Segmentation failed: \(error.localizedDescription, privacy: .public)")
+            }
+            isFailing = true
+            // The next frame tries again. Soon the person is no longer where the old mask says, and the room would show
+            // through it; without a mask the compositor hides everything.
+            if framesSinceMask > Self.maximumMaskAge { forgetMask() }
         }
     }
 

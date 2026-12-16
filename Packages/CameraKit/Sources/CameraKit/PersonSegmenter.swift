@@ -9,6 +9,22 @@ public enum SegmentationQuality: String, CaseIterable, Sendable {
     case fast
 }
 
+/// How often the person is cut out again. In between, the last outline is used, which then trails a moving person by a
+/// frame or two. Segmentation is the most expensive part of the camera, so this setting decides most of its CPU use.
+public enum MaskInterval: String, CaseIterable, Sendable {
+    case everyFrame
+    case everySecondFrame
+    case everyThirdFrame
+
+    var frames: Int {
+        switch self {
+        case .everyFrame: 1
+        case .everySecondFrame: 2
+        case .everyThirdFrame: 3
+        }
+    }
+}
+
 /// Finds people in a picture. Small on purpose, so compositing can be tested with a known mask.
 /// Used from the pipeline queue only.
 protocol PersonSegmenting: AnyObject {

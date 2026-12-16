@@ -16,6 +16,15 @@ struct MaskSmootherTests {
         #expect(maskValue(smoother.mask, 10, 10) == 0)
     }
 
+    @Test func anOlderMaskCountsLess() {
+        let smoother = MaskSmoother()
+        smoother.update(with: maskBuffer { _, _ in 255 })
+        smoother.update(with: maskBuffer { x, _ in x < 160 ? 0 : 255 }, elapsedFrames: 2)
+        // As after two updates in a row: 0.3 x 0.3.
+        #expect(abs(maskValue(smoother.mask, 10, 10)! - 23) <= 2)
+        #expect(maskValue(smoother.mask, 300, 10) == 255)
+    }
+
     @Test func faintNoiseCountsAsNobody() {
         let smoother = MaskSmoother()
         smoother.update(with: maskBuffer { x, y in UInt8((x * 7 + y * 13) % 100) })
@@ -40,6 +49,8 @@ private final class FakeClock {
     private var time = ContinuousClock.now
     private var isEnd = false
 
+    func pause(_ duration: Duration) { time += duration }
+
     func now() -> ContinuousClock.Instant {
         if isEnd { time += frameDuration }
         isEnd.toggle()
@@ -55,7 +66,9 @@ struct FrameProcessorTests {
         let clock = FakeClock()
         let processor = FrameProcessor(segmenter: segmenter, now: clock.now)
         let frame = picture { _, _ in room }
-        func run() -> Bool { processor.process(frame, settings: .init(effect: .remove)).reusedMask }
+        func run() -> Bool {
+            processor.process(frame, settings: .init(effect: .remove, maskInterval: .everyFrame)).reusedMask
+        }
 
         #expect([run(), run()] == [false, false])
         clock.frameDuration = .milliseconds(34)
@@ -120,5 +133,70 @@ struct FrameProcessorTests {
         savesPower = true
         let noticed = (0..<30).contains { _ in run(.automatic) }
         #expect(noticed)
+    }
+
+    @Test(arguments: [
+        (MaskInterval.everyFrame, [false, false, false, false, false, false]),
+        (.everySecondFrame, [false, true, false, true, false, true]),
+        (.everyThirdFrame, [false, true, true, false, true, true]),
+    ])
+    func theMaskIsComputedAtTheChosenInterval(interval: MaskInterval, reused: [Bool]) {
+        // An empty room counts as an answer, too. Slow frames do not add another reuse at longer intervals.
+        for (mask, duration) in [(maskBuffer { _, _ in 255 }, 10), (nil, 10), (nil, interval == .everyFrame ? 10 : 50)]
+        {
+            let clock = FakeClock()
+            clock.frameDuration = .milliseconds(duration)
+            let segmenter = FakeSegmenter(mask)
+            let processor = FrameProcessor(segmenter: segmenter, now: clock.now)
+            let frame = picture { _, _ in room }
+            let settings = FrameProcessor.Settings(effect: .remove, maskInterval: interval)
+            #expect(reused.map { _ in processor.process(frame, settings: settings).reusedMask } == reused)
+            #expect(segmenter.calls == reused.filter { !$0 }.count)
+        }
+        #expect(FrameProcessor.Settings().maskInterval == .everySecondFrame)
+    }
+
+    /// The person stood on the left and walks away while segmentation fails.
+    @Test(arguments: MaskInterval.allCases)
+    func whenSegmentationKeepsFailingEverythingIsHidden(interval: MaskInterval) throws {
+        // Fine stripes, so a blurred picture is told apart from the raw one.
+        let white = Pixel(red: 255, green: 255, blue: 255)
+        let black = Pixel(red: 0, green: 0, blue: 0)
+        let frame = picture { x, _ in (x / 4).isMultiple(of: 2) ? white : black }
+        let blue = BackgroundEffect.replace(.color(red: 0, green: 0, blue: 1))
+        for effect in [BackgroundEffect.remove, .blur(strength: 1), blue] {
+            let segmenter = FakeSegmenter(maskBuffer { x, _ in x < 160 ? 255 : 0 })
+            let processor = FrameProcessor(segmenter: segmenter, now: FakeClock().now)
+            let settings = FrameProcessor.Settings(effect: effect, maskInterval: interval)
+            func next() throws -> Pixel {
+                pixel(try #require(processor.process(frame, settings: settings).pixelBuffer), 65, 90)
+            }
+            #expect(try next().isClose(to: white))
+            segmenter.result = .failure(FakeSegmenter.Failure())
+            for _ in 0..<FrameProcessor.maximumMaskAge { #expect(try next().isClose(to: white)) }
+            for _ in 0..<5 {
+                let value = try next()
+                switch effect {
+                case .remove: #expect(value == .clear)
+                case .replace: #expect(value.isClose(to: Pixel(red: 0, green: 0, blue: 255)))
+                default: #expect((100...220).contains(value.red) && value.alpha == 255)
+                }
+            }
+            // And back to normal as soon as it works again.
+            segmenter.result = .success(maskBuffer { x, _ in x < 160 ? 255 : 0 })
+            #expect(try next().isClose(to: white))
+        }
+    }
+
+    @Test func aMaskFromBeforeAPauseIsNotUsed() throws {
+        let segmenter = FakeSegmenter(maskBuffer { x, _ in x < 160 ? 255 : 0 })
+        let clock = FakeClock()
+        let processor = FrameProcessor(segmenter: segmenter, now: clock.now)
+        let frame = picture { _, _ in room }
+        _ = processor.process(frame, settings: .init(effect: .remove))
+        clock.pause(.seconds(5))
+        segmenter.result = .failure(FakeSegmenter.Failure())
+        let result = try #require(processor.process(frame, settings: .init(effect: .remove)).pixelBuffer)
+        #expect(pixel(result, 50, 90) == .clear)
     }
 }
