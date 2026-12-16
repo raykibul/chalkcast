@@ -24,10 +24,13 @@ public struct BubbleScreen: Sendable, Equatable {
     public var frame: CGRect
     /// `NSScreen.visibleFrame`: the part without menu bar and Dock, where the bubble may be.
     public var visibleFrame: CGRect
+    /// Height at the bottom of `visibleFrame` that a bubble in a corner leaves free, for controls that lie there.
+    public var reservedBottom: CGFloat
 
-    public init(frame: CGRect, visibleFrame: CGRect) {
+    public init(frame: CGRect, visibleFrame: CGRect, reservedBottom: CGFloat = 0) {
         self.frame = frame
         self.visibleFrame = visibleFrame
+        self.reservedBottom = reservedBottom
     }
 }
 
@@ -86,6 +89,12 @@ public struct BubbleGeometry: Sendable, Equatable {
         return CGSize(width: height * aspectRatio, height: height)
     }
 
+    /// Whether the smallest bubble, with the corner margin around it, has room in `area`.
+    public func fits(in area: CGRect) -> Bool {
+        area.width >= Self.minimumHeight * aspectRatio + 2 * Self.cornerMargin
+            && area.height >= Self.minimumHeight + 2 * Self.cornerMargin
+    }
+
     private func maximumHeight(on screen: BubbleScreen) -> CGFloat {
         let widest = screen.visibleFrame.width - 2 * Self.cornerMargin
         return max(min(screen.frame.height * Self.maximumHeightShare, widest / aspectRatio), Self.minimumHeight)
@@ -103,7 +112,9 @@ public struct BubbleGeometry: Sendable, Equatable {
             }
         let y =
             switch corner {
-            case .bottomLeft, .bottomRight: area.minY
+            // On a display that is too low for both, the bubble stays on the screen.
+            case .bottomLeft, .bottomRight:
+                min(max(area.minY, screen.visibleFrame.minY + screen.reservedBottom), area.maxY - size.height)
             case .topLeft, .topRight: area.maxY - size.height
             }
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
