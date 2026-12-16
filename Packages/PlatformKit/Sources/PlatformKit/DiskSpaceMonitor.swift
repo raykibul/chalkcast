@@ -17,6 +17,14 @@ public enum DiskSpaceEvent: Sendable, Equatable {
     case critical(freeBytes: Int64)
     /// Space was freed up again; remove the warning.
     case recovered(freeBytes: Int64)
+    /// The drive with the library folder is gone. Says nothing about space, so keep any warning. When the drive
+    /// returns, one of the other events follows.
+    case volumeMissing
+}
+
+public enum DiskSpaceError: Error {
+    /// The folder is on a drive that is not connected.
+    case volumeMissing
 }
 
 /// Checks free space on the volume that holds the library folder.
@@ -41,12 +49,18 @@ public final class DiskSpaceMonitor: Sendable {
 
     public static func canStartRecording(freeBytes: Int64) -> Bool { freeBytes >= minimumToStart }
 
-    /// Free bytes on the volume containing `url`. The folder itself does not have to exist yet.
+    /// Free bytes on the volume containing `url`. The folder itself does not have to exist yet, but its drive has to
+    /// be mounted: otherwise this throws `DiskSpaceError.volumeMissing`, and recording must not start.
     public static func freeBytes(at url: URL) throws -> Int64 {
         var folder = url.standardizedFileURL
         while !FileManager.default.fileExists(atPath: folder.path), folder.path != "/" {
+            // A link to nowhere: its target, not the folder around it, is where files would go.
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: folder.path)) != nil {
+                throw DiskSpaceError.volumeMissing
+            }
             folder.deleteLastPathComponent()
         }
+        if try isPlaceOfMissingDrive(folder) { throw DiskSpaceError.volumeMissing }
         let values = try folder.resourceValues(forKeys: [
             .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey,
         ])
@@ -59,21 +73,38 @@ public final class DiskSpaceMonitor: Sendable {
         return free
     }
 
+    /// Whether an existing folder is `/Volumes`, or a folder in it that is not a mounted drive. Both are really on the
+    /// startup disk, so its free space would be reported for the missing drive.
+    private static func isPlaceOfMissingDrive(_ folder: URL) throws -> Bool {
+        let volumes = URL(filePath: "/Volumes")
+        let path = folder.resolvingSymlinksInPath().path.lowercased()
+        guard path == "/volumes" || path.hasPrefix("/volumes/") else { return false }
+        func volume(of url: URL) throws -> NSObject? {
+            try url.resourceValues(forKeys: [.volumeIdentifierKey]).volumeIdentifier as? NSObject
+        }
+        return try volume(of: folder) == volume(of: volumes)
+    }
+
     /// Checks at once and then every `interval`, reporting only changes of level; starting below a threshold
-    /// counts as a change. A failed check is skipped. Ends when the consuming task is cancelled or the stream
+    /// counts as a change. A missing drive is reported once; any other failed check is skipped. Ends when the consuming task is cancelled or the stream
     /// is dropped.
     public func events(for url: URL, interval: Duration = .seconds(30)) -> AsyncStream<DiskSpaceEvent> {
         AsyncStream { continuation in
             let task = Task { [readFreeBytes] in
                 var level = DiskSpaceLevel.ok
+                var isMissing = false
                 while !Task.isCancelled {
                     do {
                         let free = try readFreeBytes(url)
                         let newLevel = Self.level(freeBytes: free)
-                        if newLevel != level {
+                        if newLevel != level || isMissing {
                             level = newLevel
+                            isMissing = false
                             continuation.yield(Self.event(for: newLevel, freeBytes: free))
                         }
+                    } catch DiskSpaceError.volumeMissing {
+                        if !isMissing { continuation.yield(.volumeMissing) }
+                        isMissing = true
                     } catch {
                         log.error("Free space check failed, code \((error as NSError).code)")
                     }

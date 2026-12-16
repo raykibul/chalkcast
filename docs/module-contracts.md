@@ -23,7 +23,7 @@ struct HotkeyRecorderRow: View { init(_: HotkeyAction, manager: HotkeyManager) }
 
 @MainActor @Observable final class SettingsStore { init(defaults: UserDefaults = .standard) }   // typed properties, changes apply live; value(_:default:) reads a raw string as another module's enum
 final class DiskSpaceMonitor { static func freeBytes(at: URL) throws -> Int64; func events(for: URL, interval: Duration) -> AsyncStream<DiskSpaceEvent> }
-enum DiskSpaceEvent { case low(freeBytes: Int64), critical(freeBytes: Int64), recovered(freeBytes: Int64) }   // critical = stop and save
+enum DiskSpaceEvent { case low(freeBytes: Int64), critical(freeBytes: Int64), recovered(freeBytes: Int64), volumeMissing }   // critical = stop and save; freeBytes(at:) throws DiskSpaceError.volumeMissing
 enum LaunchAtLogin      // SMAppService wrapper
 enum Diagnostics { static func report(since: Duration) async -> String }   // text for the "Copy diagnostics" button
 ```

@@ -42,6 +42,48 @@ struct DiskSpaceMonitorTests {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func missingDriveIsReportedOnceAndDoesNotClearTheWarning() async {
+        // nil = the drive is missing. The last value repeats.
+        let readings = OSAllocatedUnfairLock<[Int64?]>(initialState: [
+            400_000_000, nil, nil, 400_000_000, nil, 900_000_000,
+        ])
+        let monitor = DiskSpaceMonitor { _ in
+            let next = readings.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] }
+            guard let next else { throw DiskSpaceError.volumeMissing }
+            return next
+        }
+        var events: [DiskSpaceEvent] = []
+        for await event in monitor.events(for: URL(filePath: "/"), interval: .milliseconds(1)) {
+            events.append(event)
+            if events.count == 5 { break }
+        }
+        #expect(
+            events == [
+                .low(freeBytes: 400_000_000), .volumeMissing, .low(freeBytes: 400_000_000), .volumeMissing,
+                .recovered(freeBytes: 900_000_000),
+            ]
+        )
+    }
+
+    @Test func folderOnAMissingDriveIsAnError() {
+        #expect(throws: DiskSpaceError.volumeMissing) {
+            try DiskSpaceMonitor.freeBytes(at: URL(filePath: "/Volumes/\(UUID().uuidString)/Chalkcast"))
+        }
+    }
+
+    @Test func linkToAMissingDriveIsAnError() throws {
+        let link = FileManager.default.temporaryDirectory.appending(path: "chalkcast-tests-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(
+            at: link,
+            withDestinationURL: URL(filePath: "/Volumes/\(UUID().uuidString)")
+        )
+        defer { try? FileManager.default.removeItem(at: link) }
+        #expect(throws: DiskSpaceError.volumeMissing) {
+            try DiskSpaceMonitor.freeBytes(at: link.appending(path: "Chalkcast"))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func checkingStopsWhenNobodyListens() async throws {
         let checks = OSAllocatedUnfairLock(initialState: 0)
         let monitor = DiskSpaceMonitor { _ in
