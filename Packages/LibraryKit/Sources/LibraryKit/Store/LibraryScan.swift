@@ -32,10 +32,15 @@ struct LibraryScan: Sendable {
         var files = try movieFiles(in: folder)
         // Recordings stay in the library after the folder setting changes, as long as their files exist.
         let listed = Set(files.map(\.path))
-        let elsewhere = records.map(\.known.path).filter { !listed.contains($0) }
-            .compactMap { FileFacts.read(URL(filePath: $0, directoryHint: .notDirectory)) }
-            .filter { !listed.contains($0.path) }
-        files += elsewhere
+        var seen = listed
+        for record in records where !seen.contains(record.known.path) {
+            // Several records can have the same path, but only one of them can have the file.
+            if let file = FileFacts.read(URL(filePath: record.known.path, directoryHint: .notDirectory)),
+                seen.insert(file.path).inserted
+            {
+                files.append(file)
+            }
+        }
 
         let outcome = LibraryReconciler.match(records.map(\.known), with: files) {
             try? FileFacts.fingerprint(of: $0.url)

@@ -27,6 +27,13 @@ import Testing
         #expect(ThumbnailGenerator.isBlank(try image(url)))
     }
 
+    @Test func shortMovieWithALatePicture() async throws {
+        let movie = try await TestMovie(frameCount: 3, frameTimes: [0.25, 0.3, 0.35], length: 0.4)
+            .write(to: folder("a.mp4"))
+        let url = try await ThumbnailGenerator.thumbnail(for: movie, in: folder("cache"))
+        #expect(ThumbnailGenerator.isBlank(try image(url)) == false)
+    }
+
     @Test func uprightAndWithinTheSizeLimit() async throws {
         let movie = try await TestMovie(
             size: CGSize(width: 640, height: 360),

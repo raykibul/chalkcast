@@ -29,7 +29,7 @@ public enum ThumbnailGenerator {
 
     private static func representativeImage(of movie: URL, maxPixelSize: Int) async throws -> CGImage {
         let asset = AVURLAsset(url: movie)
-        let duration = try await MovieInfo.load(asset).duration.seconds
+        let info = try await MovieInfo.load(asset)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
@@ -38,12 +38,12 @@ public enum ThumbnailGenerator {
         generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 10)
 
         // Doubling reaches far into a long lesson in a dozen steps.
-        let times = [0] + sequence(first: 0.5, next: { $0 * 2 }).prefix { $0 < duration }
+        let later = sequence(first: 0.5, next: { $0 * 2 }).prefix { $0 < info.duration.seconds }
+        let times = [info.firstPicture] + later.map { CMTime(seconds: $0, preferredTimescale: 600) }
         var fallback: CGImage?
         for time in times {
             try Task.checkCancellation()
-            guard let image = try? await generator.image(at: CMTime(seconds: time, preferredTimescale: 600)).image
-            else { continue }
+            guard let image = try? await generator.image(at: time).image else { continue }
             if !isBlank(image) { return image }
             fallback = fallback ?? image
         }
