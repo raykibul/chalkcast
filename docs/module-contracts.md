@@ -101,5 +101,8 @@ Shared pieces that every feature in `AppShell` uses:
 
 - Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`.
 - `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
+- In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:exclusions:content:)` instead of menus and popovers, which take the keyboard from the canvas and appear in recordings. Each feature's controls view should return its buttons without a container, or nothing.
+- In draw mode the overlay catches every click, so call `AnnotationCoordinator.setMode(.pointer)` before showing a dialog or an ordinary window.
+- `observeChanges(of:_:then:)` runs code again whenever observed state changes.
 - Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
 - `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true.
