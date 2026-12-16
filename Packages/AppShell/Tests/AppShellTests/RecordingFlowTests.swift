@@ -47,6 +47,8 @@ import Testing
             environment.freeBytes = { _ in space.free.withLock { $0 } }
             self.space = space
             recording = RecordingCoordinator(services: services, environment: environment)
+            // The review window must not open here.
+            recording.openForReview = { _ in }
             setup = self
             script.screenSize = CGSize(width: 320, height: 180)
         }

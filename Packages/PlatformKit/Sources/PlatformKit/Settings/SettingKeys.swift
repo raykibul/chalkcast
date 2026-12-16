@@ -98,6 +98,7 @@ enum SettingKeys {
             )
         }
     }
+    static let librarySort = SettingKey<String>.plain("librarySort", "newestFirst")
     static let showsInDock = SettingKey<Bool>.plain("showsInDock", false)
     static let hasCompletedOnboarding = SettingKey<Bool>.plain("hasCompletedOnboarding", false)
 }

@@ -33,6 +33,7 @@ final class AppServices {
     let permissions: PermissionsManager
     let hotkeys: HotkeyManager
     let recordedWindows = RecordedWindows()
+    let questions = OpenQuestions()
 
     private(set) lazy var annotation = AnnotationCoordinator(services: self)
     private(set) lazy var recording = RecordingCoordinator(services: self)
@@ -42,7 +43,11 @@ final class AppServices {
     private(set) lazy var onboarding = OnboardingController(services: self)
 
     private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
-    private(set) lazy var quitController = QuitController { [unowned self] in await prepareToQuit() }
+    private(set) lazy var quitController = QuitController { [unowned self] in
+        await prepareToQuit()
+    } remind: { [unowned self] in
+        questions.bringForward()
+    }
 
     var features: [any FeatureCoordinator] {
         [annotation, recording, camera, library, controlBar, onboarding] + (selfTestRunner.map { [$0] } ?? [])

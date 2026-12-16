@@ -18,7 +18,8 @@ struct SettingsStoreTests {
         "showsCursor", "highlightsClicks", "recordsSystemAudio", "recordsMicrophone", "microphoneID",
         "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
         "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePlacements", "mirrorsCamera", "libraryFolder",
-        "showsControlBar", "controlBarPosition", "showsInDock", "hasCompletedOnboarding",
+        "showsControlBar", "controlBarPosition", "showsInDock", "librarySort",
+        "hasCompletedOnboarding",
     ]
 
     private func expectDefaults(_ store: SettingsStore) {
@@ -56,6 +57,7 @@ struct SettingsStoreTests {
         #expect(store.whiteboardWindowFrame == nil)
         #expect(store.showsControlBar)
         #expect(store.controlBarPosition == nil)
+        #expect(store.librarySort == "newestFirst")
         #expect(!store.showsInDock)
         #expect(!store.hasCompletedOnboarding)
     }
@@ -121,6 +123,7 @@ struct SettingsStoreTests {
         store.bubblePlacements = placements
         store.mirrorsCamera = true
         store.libraryFolder = URL(filePath: "/Volumes/Disk 1/Lektionen ü", directoryHint: .isDirectory)
+        store.librarySort = "title"
         store.showsInDock = true
         store.hasCompletedOnboarding = true
 
@@ -153,6 +156,7 @@ struct SettingsStoreTests {
         #expect(next.bubblePlacements == placements)
         #expect(next.mirrorsCamera)
         #expect(next.libraryFolder.path(percentEncoded: false) == "/Volumes/Disk 1/Lektionen ü/")
+        #expect(next.librarySort == "title")
         #expect(next.showsInDock)
         #expect(next.hasCompletedOnboarding)
 

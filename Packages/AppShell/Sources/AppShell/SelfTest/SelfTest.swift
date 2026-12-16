@@ -21,6 +21,11 @@ final class SelfTest {
         report.add(.init(feature: feature, name: name, passed: passed, detail: detail))
     }
 
+    /// Records that a step could not run here, so that nobody takes it for passed.
+    func skip(_ name: String, _ reason: String) {
+        report.add(.init(feature: feature, name: name, reason: reason))
+    }
+
     /// Records whether `condition` becomes true in time.
     func check(_ name: String, within timeout: Duration = .seconds(3), until condition: () -> Bool) async {
         let deadline = ContinuousClock.now + timeout

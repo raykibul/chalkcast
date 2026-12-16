@@ -18,6 +18,12 @@ public struct TrimPlan: Equatable, Sendable {
 
     /// Seconds kept before the requested start. Zero when the cut is exact.
     public var extraAtStart: TimeInterval { max(0, (requestedRange.start - keptRange.start).seconds) }
+
+    public init(method: TrimMethod, requestedRange: CMTimeRange, keptRange: CMTimeRange) {
+        self.method = method
+        self.requestedRange = requestedRange
+        self.keptRange = keptRange
+    }
 }
 
 public struct TrimResult: Equatable, Sendable {

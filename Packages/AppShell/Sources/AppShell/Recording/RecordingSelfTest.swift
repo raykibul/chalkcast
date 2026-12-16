@@ -1,6 +1,7 @@
 import AVFoundation
 import AppKit
 import CaptureKit
+import LibraryKit
 import PlatformKit
 import SwiftUI
 
@@ -147,9 +148,41 @@ extension RecordingCoordinator {
         test.check("file has picture and sound", Set(tracks.map(\.mediaType)) == [.video, .audio])
         test.check("file is in the sandbox", file.url.path.hasPrefix(folder.path))
         test.check("no frames lost", file.statistics.framesDropped == 0, "\(file.statistics.framesDropped)")
+        try await testReview(test, services, of: file)
         test.check("screenshot", await captureScreenshot() != nil)
         if let view = notices.panel.contentView { await test.snapshot(view, as: "screenshot-notice") }
         notices.removeAll()
+    }
+
+    /// Looks for a new recording in the library and its review window, then removes both, as the test of the library
+    /// starts with an empty one.
+    private func testReview(
+        _ test: SelfTest,
+        _ services: AppServices,
+        of file: FinishedRecording,
+        savesPicture: Bool = true
+    ) async throws {
+        let library = services.library
+        let path = file.url.resolvingSymlinksInPath().path
+        var item: RecordingItem? {
+            library.store?.recordings.first { $0.url.resolvingSymlinksInPath().path == path && !$0.isMissing }
+        }
+        await test.check("the file is in the library", within: .seconds(10)) { item != nil }
+        guard let item else { return }
+        await test.check("its review window opens") { library.reviews[item.id]?.window.isVisible == true }
+        guard let review = library.reviews[item.id] else { return }
+        test.check("only that one", library.reviews.count == 1)
+        test.check("with the whole recording", abs(item.duration - file.duration) < 0.2, "\(item.duration)")
+        await test.check("and shows its pictures", within: .seconds(10)) {
+            review.model.frames.count == ReviewModel.frameCount
+        }
+        if savesPicture, let view = review.window.contentView?.superview { await test.snapshot(view, as: "review") }
+        review.window.close()
+        await test.check("the review window closes") { library.reviews.isEmpty }
+        try library.store?.delete(item)
+        if let sandbox = services.configuration.sandboxFolder {
+            try FileManager.default.removeItem(at: sandbox.appending(path: "Trash"))
+        }
     }
 
     private func testMessages(_ test: SelfTest) async {
@@ -206,6 +239,30 @@ extension RecordingCoordinator {
         targets.choose(SavedRegion(displayUUID: display.uuid, rect: area))
         try await Task.sleep(for: .milliseconds(300))
 
+        let camera = services.camera
+        let (placements, size, height) = (
+            settings.bubblePlacements, settings.bubbleSize, settings.bubbleCustomHeight
+        )
+        let (center, screen) = (spot(190, 355), display.visibleFrame)
+        settings.bubblePlacements = [
+            BubblePlacement(
+                displayUUID: display.uuid,
+                center: CGPoint(
+                    x: (center.x - screen.minX) / screen.width,
+                    y: (center.y - screen.minY) / screen.height
+                ),
+                corner: nil,
+                size: size,
+                customHeight: 120
+            )
+        ]
+        defer {
+            camera.turnOff()
+            settings.bubblePlacements = placements
+            settings.bubbleSize = size
+            settings.bubbleCustomHeight = height
+        }
+
         startRecording()
         await test.check("real recording starts", within: .seconds(8)) { phase == .recording }
         guard phase == .recording else { return cancelStart() }
@@ -222,25 +279,25 @@ extension RecordingCoordinator {
         for window in [services.controlBar.panel, popup, notices.panel, countdown.panel] {
             test.check("on screen: \(window?.title ?? "missing")", window?.isVisible == true && window?.alphaValue == 1)
         }
-        // Stands in for the camera bubble, switched on while recording.
-        let bubble = RecordingPanel(.clickThrough, title: "Self-Test Bubble", level: .cameraBubble)
-        defer { bubble.close() }
-        bubble.contentView = Self.colored(red: 0, green: 0, blue: 1)
-        bubble.setFrame(CGRect(origin: spot(140, 400), size: CGSize(width: 100, height: 100)), display: true)
-        recordedWindows.add(bubble)
-        bubble.orderFrontRegardless()
+        // The real bubble with a generated picture, switched on while recording.
+        camera.toggle()
+        await test.check("the camera bubble appears", within: .seconds(10)) {
+            camera.status == .running && camera.bubble.isShown && camera.pipeline.statistics.deliveredFrames > 0
+        }
 
         let owner = RecordingPanel(.floating, title: "Self-Test Tooltip")
         defer { owner.close() }
         owner.contentView = Self.colored(red: 1, green: 0, blue: 1)
-        // macOS may refuse to bring the app to the front while nobody uses the Mac.
-        owner.allowsToolTipsWhenApplicationIsInactive = true
         owner.setFrame(CGRect(origin: spot(560, 400), size: CGSize(width: 50, height: 40)), display: true)
         owner.orderFrontRegardless()
         try await Task.sleep(for: .milliseconds(200))
         let toolTip = await Self.showToolTip(in: owner)
         toolTip?.setFrameTopLeftPoint(spot(560, 330))
-        test.check("on screen: a tooltip", toolTip?.isVisible == true)
+        if toolTip != nil {
+            test.check("on screen: a tooltip", toolTip?.isVisible == true)
+        } else {
+            test.skip("a tooltip is in no frame", "AppKit did not show one")
+        }
         let menu = TestMenu()
         var menuSightings = 0
         for _ in 0..<4 {
@@ -274,6 +331,11 @@ extension RecordingCoordinator {
             }
         }
         let isBackdrop: (VideoProbe.Color) -> Bool = { $0.isNear(red: 0.5, green: 0.5, blue: 0.5) }
+        // Nothing of ours is ever in this corner. Another program's window here says nothing about Chalkcast, and may
+        // be private, so no picture is kept.
+        let covered = share(CGRect(x: 860, y: 580, width: 50, height: 50), isBackdrop).count { $0 < 0.99 }
+        test.check("no other program covered the test area", covered == 0, "\(covered) of \(all.count) frames")
+        guard covered == 0 else { return try await testReview(test, services, of: file, savesPicture: false) }
         let barRect = CGRect(x: 320, y: 215, width: 590, height: 80)
         let popupRect = CGRect(x: 350, y: 165, width: 220, height: 66)
         let noticeRect = CGRect(x: 400, y: 400, width: 360, height: 140)
@@ -286,24 +348,27 @@ extension RecordingCoordinator {
         test.check("a drawing is in every frame", drawingShare > 0.95, "\(drawingShare)")
         let ringFrames = share(ringRect) { $0.red > 0.6 && $0.green > 0.5 && $0.blue < 0.45 }.count { $0 > 0.05 }
         test.check("click rings are in the video", ringFrames >= 8, "\(ringFrames) frames")
-        let bubbleShares = share(CGRect(x: 150, y: 310, width: 80, height: 80)) { $0.blue > 0.6 && $0.red < 0.4 }
-        let withoutBubble = bubbleShares.drop { $0 < 0.95 }.count { $0 < 0.95 }
+        // The blue shirt of the generated person.
+        let shirtRect = CGRect(x: 170, y: 388, width: 40, height: 14)
+        let bubbleShares = share(shirtRect) { $0.blue > 0.4 && $0.red < 0.3 }
+        let withoutBubble = bubbleShares.drop { $0 < 0.9 }.count { $0 < 0.9 }
         test.check(
             "a bubble switched on while recording stays in the video",
-            bubbleShares.count { $0 > 0.95 } > 40 && withoutBubble == 0,
-            "in \(bubbleShares.count { $0 > 0.95 }) of \(bubbleShares.count) frames"
+            bubbleShares.count { $0 >= 0.9 } > 40 && withoutBubble == 0,
+            "in \(bubbleShares.count { $0 >= 0.9 }) of \(bubbleShares.count) frames, missing later in \(withoutBubble)"
         )
         for (name, rect) in [
             ("menu", CGRect(x: 300, y: 310, width: 80, height: 60)),
             ("tooltip", CGRect(x: 560, y: 330, width: 50, height: 70)),
             ("control bar", barRect), ("popup", popupRect), ("notice", noticeRect), ("countdown", countdownRect),
         ] {
+            if name == "tooltip", toolTip == nil { continue }
             let values = share(rect, isBackdrop)
             let visible = values.count { $0 < 0.99 }
             test.check("\(name) is in no frame", visible == 0, "visible in \(visible) of \(values.count)")
         }
         test.save(frames[frames.count * 3 / 4].image, as: "video-frame")
-        try FileManager.default.removeItem(at: file.url)
+        try await testReview(test, services, of: file)
     }
 
     /// Takes a picture that is not kept, with only the backdrop of all Chalkcast's windows.
