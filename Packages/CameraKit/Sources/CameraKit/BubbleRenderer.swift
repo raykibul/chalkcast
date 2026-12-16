@@ -31,6 +31,8 @@ final class BubbleRenderer: @unchecked Sendable {
 
     /// Corner radius of the rounded rectangle as a share of its shorter side.
     static let cornerRadiusShare: CGFloat = 0.12
+    /// From this alpha on, a pixel counts as part of the picture for the mouse. Low, so soft hair still belongs to it.
+    private static let visibleAlpha: UInt8 = 64
 
     let layer: CAMetalLayer
     let device: any MTLDevice
@@ -86,6 +88,35 @@ final class BubbleRenderer: @unchecked Sendable {
 
     /// Nothing is drawn while the bubble is in no window.
     func setVisible(_ isVisible: Bool) { update { $0.isVisible = isVisible } }
+
+    /// Whether something can be seen at a point, in pixels from the top left. Follows the fragment shader below.
+    func isVisible(at point: CGPoint) -> Bool {
+        let (frame, layout) = state.withLock { ($0.frame, $0.layout) }
+        guard let frame, layout.size.width >= 1, layout.size.height >= 1 else { return false }
+        let offset = CGPoint(x: point.x - layout.size.width / 2, y: point.y - layout.size.height / 2)
+        let shorter = min(layout.size.width, layout.size.height)
+        let (half, radius): (CGSize, CGFloat) =
+            switch layout.shape {
+            case .circle: (CGSize(width: shorter / 2, height: shorter / 2), shorter / 2)
+            case .roundedRect:
+                (CGSize(width: layout.size.width / 2, height: layout.size.height / 2), shorter * Self.cornerRadiusShare)
+            }
+        let corner = CGPoint(x: abs(offset.x) - half.width + radius, y: abs(offset.y) - half.height + radius)
+        guard hypot(max(corner.x, 0), max(corner.y, 0)) + min(max(corner.x, corner.y), 0) <= radius else {
+            return false
+        }
+
+        let picture = CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))
+        let filled = PixelBuffers.aspectFill(picture, in: CGRect(origin: .zero, size: layout.size)).size
+        let x = Int((offset.x / filled.width + 0.5) * picture.width)
+        let y = Int((offset.y / filled.height + 0.5) * picture.height)
+        guard x >= 0, y >= 0, x < Int(picture.width), y < Int(picture.height),
+            CVPixelBufferLockBaseAddress(frame, .readOnly) == kCVReturnSuccess
+        else { return false }
+        defer { CVPixelBufferUnlockBaseAddress(frame, .readOnly) }
+        guard let bytes = CVPixelBufferGetBaseAddress(frame)?.assumingMemoryBound(to: UInt8.self) else { return false }
+        return bytes[y * CVPixelBufferGetBytesPerRow(frame) + x * 4 + 3] >= Self.visibleAlpha
+    }
 
     private func update(_ change: (inout State) -> Void) {
         let needsDraw = state.withLock { state -> Bool in
