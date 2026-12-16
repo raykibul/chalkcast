@@ -1,5 +1,6 @@
 import KeyboardShortcuts
 import Observation
+import SwiftUI
 
 /// Global shortcuts (spec section 8). Needs no Accessibility permission.
 ///
@@ -10,6 +11,8 @@ public final class HotkeyManager {
     private var shortcuts: [HotkeyAction: KeyboardShortcuts.Shortcut] = [:]
     @ObservationIgnored private var handlers: [HotkeyAction: @MainActor () -> Void] = [:]
     @ObservationIgnored private let backend: any HotkeyBackend
+    private var systemShortcuts: Set<KeyboardShortcuts.Shortcut> = []
+    @ObservationIgnored private let readSystemShortcuts: @MainActor () -> Set<KeyboardShortcuts.Shortcut>
 
     public convenience init() {
         self.init(backend: SystemHotkeyBackend())
@@ -19,8 +22,12 @@ public final class HotkeyManager {
     /// `trigger(_:)` in place of key presses.
     public static func inMemory() -> HotkeyManager { HotkeyManager(backend: InMemoryHotkeyBackend()) }
 
-    init(backend: any HotkeyBackend) {
+    init(
+        backend: any HotkeyBackend,
+        systemShortcuts: @escaping @MainActor () -> Set<KeyboardShortcuts.Shortcut> = SystemShortcuts.enabled
+    ) {
         self.backend = backend
+        readSystemShortcuts = systemShortcuts
         reload()
     }
 
@@ -38,6 +45,32 @@ public final class HotkeyManager {
     public func shortcutDescription(for action: HotkeyAction) -> String? {
         shortcuts[action].map { "\($0)" }
     }
+
+    /// The current shortcut for a menu item.
+    public func keyboardShortcut(for action: HotkeyAction) -> KeyboardShortcut? {
+        guard let shortcut = shortcuts[action], let key = shortcut.nsMenuItemKeyEquivalent?.first else { return nil }
+        var modifiers: EventModifiers = []
+        if shortcut.modifiers.contains(.command) { modifiers.insert(.command) }
+        if shortcut.modifiers.contains(.option) { modifiers.insert(.option) }
+        if shortcut.modifiers.contains(.control) { modifiers.insert(.control) }
+        if shortcut.modifiers.contains(.shift) { modifiers.insert(.shift) }
+        return KeyboardShortcut(KeyEquivalent(key), modifiers: modifiers, localization: .custom)
+    }
+
+    /// Whether macOS itself uses the action's shortcut, as it does ⌥⌘D for hiding the Dock. Then a key press may never
+    /// arrive here, or do both. The user can turn the shortcut off in System Settings.
+    public func isUsedBySystem(_ action: HotkeyAction) -> Bool {
+        shortcuts[action].map(systemShortcuts.contains) ?? false
+    }
+
+    /// Reads the system's shortcuts again. Call it when showing the shortcut settings.
+    public func refreshSystemShortcuts() {
+        let current = readSystemShortcuts()
+        if current != systemShortcuts { systemShortcuts = current }
+    }
+
+    /// False for `inMemory()`, since the recorder field always writes to the real settings.
+    var canRecordShortcuts: Bool { backend.storesShortcuts }
 
     /// Another action using the same shortcut, if any. One key press would trigger both.
     public func conflict(for action: HotkeyAction) -> HotkeyAction? {
@@ -59,5 +92,6 @@ public final class HotkeyManager {
         var current: [HotkeyAction: KeyboardShortcuts.Shortcut] = [:]
         for action in HotkeyAction.allCases { current[action] = backend.shortcut(for: action) }
         if current != shortcuts { shortcuts = current }
+        refreshSystemShortcuts()
     }
 }

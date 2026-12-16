@@ -25,6 +25,8 @@ public final class ToolController {
     /// Change with `setWidth(_:)`.
     public private(set) var width: WidthPreset = .medium
     public var palette: [InkColor] = InkColor.defaultPalette
+    /// Line width in points of each preset, for new figures.
+    public var presetWidths: [WidthPreset: Double] = [:]
     /// Style of new shapes only.
     public var shapeFill: InkColor?
     public var shapeDash: [Double] = []
@@ -263,7 +265,13 @@ public final class ToolController {
     /// Sets the width for new figures (for text: the font size), and applies it like `setColor(_:)` does.
     public func setWidth(_ width: WidthPreset) {
         self.width = width
-        restyle { style, kind in style.width = width.width(for: kind) }
+        restyle { style, kind in style.width = lineWidth(for: kind) }
+    }
+
+    /// A highlighter covers a line of text, so it is much wider.
+    private func lineWidth(for kind: Figure.Kind) -> Double {
+        let base = presetWidths[width] ?? width.defaultWidth
+        return kind == .highlighter ? 4 + base * 4 : base
     }
 
     private func restyle(_ change: (inout Figure.Style, Figure.Kind) -> Void) {
@@ -283,7 +291,7 @@ public final class ToolController {
     }
 
     private func style(for kind: Figure.Kind) -> Figure.Style {
-        var style = Figure.Style(color: color, width: width.width(for: kind))
+        var style = Figure.Style(color: color, width: lineWidth(for: kind))
         if kind == .highlighter { style.opacity = Self.highlighterOpacity }
         if tool.isShape { style.dash = shapeDash }
         if [.rect, .ellipse, .diamond].contains(kind) { style.fill = shapeFill }
@@ -386,7 +394,7 @@ public final class ToolController {
             edit(figure)
             return
         }
-        let style = Figure.Style(color: color, width: width.width(for: .text))
+        let style = Figure.Style(color: color, width: lineWidth(for: .text))
         // The click marks the middle of the first line, where the text cursor appears.
         let lineHeight = TextLayout("", fontSize: style.fontSize).lineHeight
         let origin = CGPoint(x: location.x, y: location.y - lineHeight / 2)
