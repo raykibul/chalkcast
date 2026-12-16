@@ -55,7 +55,7 @@ final class CanvasLayerView: NSView         // hosts the CAMetalLayer, owns the 
 enum QualityPreset: String, CaseIterable { case small, standard, smooth, native }
 enum VideoCodec: String, CaseIterable { case hevc, h264 }
 enum CaptureTarget: Sendable { case display(CGDirectDisplayID), window(CGWindowID), region(CGDirectDisplayID, CGRect) }
-struct RecordingConfiguration: Sendable     // target, preset, codec, mic device id?, system audio, cursor, excluded window ids, output folder, title
+struct RecordingConfiguration: Sendable     // target, preset, codec, mic on/off, mic device id?, system audio, cursor, excluded window ids, output folder, title
 protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream); tests: SyntheticCaptureSource
 actor RecordingSession {
     init(configuration: RecordingConfiguration, source: any CaptureSource)
@@ -65,7 +65,10 @@ actor RecordingSession {
     func pause() async; func resume() async
     func stop() async throws -> FinishedRecording
     func cancel() async
+    func updateExcludedWindows(_: [CGWindowID]) async throws
+    var statistics: RecordingStatistics { get }   // frames written, dropped, repeated
 }
+enum RecordingError                         // thrown by the session and carried by stopped(error)
 enum ShareableContent                       // list displays and windows
 enum MicrophoneDevices
 enum RecordingRecovery                      // list and recover .inprogress/ files
