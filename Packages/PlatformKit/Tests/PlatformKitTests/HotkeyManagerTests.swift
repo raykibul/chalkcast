@@ -46,6 +46,17 @@ struct HotkeyManagerTests {
         }
     }
 
+    @Test func inMemoryManagerTriggersHandlersAndHasTheDefaults() {
+        let manager = HotkeyManager.inMemory()
+        var count = 0
+        manager.trigger(.toggleDraw)
+        manager.setHandler(for: .toggleDraw) { count += 1 }
+        manager.trigger(.toggleDraw)
+        manager.trigger(.toggleCamera)
+        #expect(count == 1)
+        #expect(manager.shortcutDescription(for: .toggleDraw) == "⌥⌘D")
+    }
+
     @Test func pressRunsOnlyTheLatestHandlerOfThatAction() {
         let manager = HotkeyManager(backend: backend)
         var calls: [String] = []

@@ -34,6 +34,16 @@ struct SystemHotkeyBackend: HotkeyBackend {
     }
 }
 
+/// Touches neither the system nor `UserDefaults`.
+final class InMemoryHotkeyBackend: HotkeyBackend {
+    private var stored = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.defaultShortcut) })
+
+    func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? { stored[action] }
+    func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for action: HotkeyAction) { stored[action] = shortcut }
+    func setHandler(for action: HotkeyAction, _ handler: @escaping @MainActor () -> Void) {}
+    func activateOnly(_ actions: Set<HotkeyAction>) {}
+}
+
 extension HotkeyAction {
     /// Creating a name stores its default shortcut in `UserDefaults.standard` if nothing is stored yet.
     var name: KeyboardShortcuts.Name { .init(rawValue, default: defaultShortcut) }
