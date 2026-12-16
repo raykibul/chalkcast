@@ -22,6 +22,7 @@ struct CameraTargetView: View {
                 .contentShape(.rect)
                 .onTapGesture { picker.chooseCamera() }
                 .help("Record the camera picture")
+                .accessibilityValue(isChosen ? "Selected" : "")
                 .accessibilityAction(named: "Record Camera") { picker.chooseCamera() }
             CameraPicker(camera: services.camera, settings: services.settings)
                 .labelsHidden()
@@ -36,8 +37,6 @@ struct CameraTargetView: View {
         .padding(.horizontal, 40)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // There is only one thing to choose here.
-        .onAppear { picker.chooseCamera() }
     }
 
     private var note: String {

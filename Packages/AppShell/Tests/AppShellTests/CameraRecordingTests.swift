@@ -155,6 +155,30 @@ import Testing
         await setup.finish()
     }
 
+    /// As in the other tabs: ⌥⌘R must not record only the camera because the teacher had a look at it.
+    @Test func lookingAtTheCameraTabChoosesNothing() async throws {
+        let setup = try Setup()
+        let (picker, targets) = (setup.recording.picker, setup.recording.targets)
+        let display = try #require(targets.displays.first)
+        targets.choose(display)
+        picker.show()
+        picker.tab = .camera
+        picker.panel?.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(targets.choice == .display(uuid: display.uuid))
+        picker.tab = .screen
+        picker.close()
+        #expect(targets.summary == display.name)
+
+        // Start Recording in the tab does choose it.
+        picker.show()
+        picker.tab = .camera
+        picker.start()
+        #expect(targets.choice == .camera)
+        #expect(await eventually { setup.recording.phase == .recording && setup.fixture.camera.isFullFrame })
+        await setup.finish()
+    }
+
     @Test func aScreenshotMeanwhileShowsTheScreen() async throws {
         let setup = try Setup()
         let targets = setup.recording.targets

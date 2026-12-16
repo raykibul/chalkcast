@@ -88,7 +88,10 @@ extension RecordingCoordinator {
                 await test.snapshot(view, as: "picker-\(tab.rawValue.lowercased())")
             }
         }
-        if !usesRealCamera { test.check("the camera can be recorded", picker.canStart) }
+        if !usesRealCamera {
+            test.check("the camera can be recorded", picker.canStart)
+            test.check("looking at it does not choose it", targets.choice != .camera)
+        }
         picker.close()
         test.check("picker closes", picker.panel == nil)
         await test.check("and the camera is off again") { services.camera.status == .off }

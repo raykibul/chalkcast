@@ -135,7 +135,7 @@ final class TargetPickerWindow {
         }
     }
 
-    /// Whether what is chosen belongs to the visible tab, so that "Start Recording" never surprises.
+    /// Whether the visible tab has what would be recorded, so that "Start Recording" never surprises.
     var canStart: Bool {
         switch (tab, targets.choice) {
         case (.screen, .display(let uuid)): targets.displays.contains { $0.uuid == uuid }
@@ -144,7 +144,8 @@ final class TargetPickerWindow {
             if case .loaded(let list) = windows { list.contains { $0.id == targets.window?.id } } else { false }
         case (.region, .region):
             region.map { region in targets.displays.contains { $0.uuid == region.displayUUID } } ?? false
-        case (.camera, .camera): services?.camera.canRecord ?? false
+        // There is only one thing to choose here, so it needs no click first.
+        case (.camera, _): services?.camera.canRecord ?? false
         default: false
         }
     }
@@ -180,6 +181,8 @@ final class TargetPickerWindow {
     }
 
     func start() {
+        // Looking at the tab does not choose the camera.
+        if tab == .camera { chooseCamera() }
         close()
         recording?.startRecording()
     }
