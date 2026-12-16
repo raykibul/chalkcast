@@ -1,0 +1,207 @@
+import CoreGraphics
+import Foundation
+import Observation
+import Testing
+import os
+
+@testable import PlatformKit
+
+@MainActor
+struct SettingsStoreTests {
+    private let temporary = TemporaryDefaults()
+    private var defaults: UserDefaults { temporary.defaults }
+
+    private let allKeys = [
+        "palette", "customColor", "colorSelection", "widthPresets", "widthIndex", "currentTool", "laserDuration",
+        "fadePenDuration", "whiteboardColor", "whiteboardPattern", "countdown", "qualityPreset", "videoCodec",
+        "showsCursor", "highlightsClicks", "recordsSystemAudio", "recordsMicrophone", "microphoneID",
+        "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
+        "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePosition", "mirrorsCamera", "libraryFolder",
+        "showsInDock", "hasCompletedOnboarding",
+    ]
+
+    private func expectDefaults(_ store: SettingsStore) {
+        #expect(store.palette == SettingsStore.defaultPalette)
+        #expect(store.palette.count == 6)
+        #expect(store.colorSelection == .palette(0))
+        #expect(store.currentColor == SettingsStore.defaultPalette[0])
+        #expect(store.widthPresets == [2, 4, 8, 16])
+        #expect(store.currentWidth == 4)
+        #expect(store.currentTool == "pen")
+        #expect(store.laserDuration == 1)
+        #expect(store.fadePenDuration == 3)
+        #expect(store.whiteboardColor == "white")
+        #expect(store.whiteboardPattern == "none")
+        #expect(store.countdown == .three)
+        #expect(store.qualityPreset == "standard")
+        #expect(store.videoCodec == "hevc")
+        #expect(store.showsCursor)
+        #expect(!store.highlightsClicks)
+        #expect(!store.recordsSystemAudio)
+        #expect(store.recordsMicrophone)
+        #expect(store.microphoneID == nil)
+        #expect(store.timeLimitMinutes == nil)
+        #expect(store.lastRegion == nil)
+        #expect(store.cameraID == nil)
+        #expect(store.backgroundMode == .none)
+        #expect(store.blurStrength == 0.5)
+        #expect(store.bubbleShape == "circle")
+        #expect(store.bubbleSize == "medium")
+        #expect(store.bubbleCustomHeight == nil)
+        #expect(store.bubblePosition == nil)
+        #expect(!store.mirrorsCamera)
+        #expect(store.libraryFolder.path(percentEncoded: false).hasSuffix("/Movies/Chalkcast/"))
+        #expect(!store.showsInDock)
+        #expect(!store.hasCompletedOnboarding)
+    }
+
+    @Test func emptyDefaultsGiveTheSpecsDefaults() {
+        expectDefaults(SettingsStore(defaults: defaults))
+    }
+
+    @Test func valuesOfTheWrongTypeFallBackToDefaults() {
+        for key in allKeys { defaults.set(["not": "usable"], forKey: key) }
+        expectDefaults(SettingsStore(defaults: defaults))
+    }
+
+    @Test func damagedDataFallsBackToDefaults() {
+        for key in allKeys { defaults.set(Data("{broken".utf8), forKey: key) }
+        expectDefaults(SettingsStore(defaults: defaults))
+    }
+
+    @Test func everyChangeSurvivesARelaunch() {
+        let store = SettingsStore(defaults: defaults)
+        let green = SettingsColor(red: 0, green: 1, blue: 0)
+        let region = SavedRegion(displayUUID: "D", rect: CGRect(x: 1, y: 2, width: 300, height: 200))
+        let position = BubblePosition(displayUUID: "D", center: CGPoint(x: 0.25, y: 0.75))
+        store.palette[2] = green
+        store.customColor = green
+        store.colorSelection = .custom
+        store.widthPresets[3] = 30
+        store.widthIndex = 3
+        store.currentTool = "laser"
+        store.laserDuration = 2.5
+        store.fadePenDuration = 5
+        store.whiteboardColor = "green"
+        store.whiteboardPattern = "grid"
+        store.countdown = .off
+        store.qualityPreset = "native"
+        store.videoCodec = "h264"
+        store.showsCursor = false
+        store.highlightsClicks = true
+        store.recordsSystemAudio = true
+        store.recordsMicrophone = false
+        store.microphoneID = "mic"
+        store.timeLimitMinutes = 45
+        store.lastRegion = region
+        store.cameraID = "cam"
+        store.backgroundMode = .replace
+        store.blurStrength = 0.8
+        store.backgroundReplacement = .image(URL(filePath: "/tmp/board.png"))
+        store.bubbleShape = "roundedRect"
+        store.bubbleSize = "large"
+        store.bubbleCustomHeight = 222
+        store.bubblePosition = position
+        store.mirrorsCamera = true
+        store.libraryFolder = URL(filePath: "/Volumes/Disk 1/Lektionen ü", directoryHint: .isDirectory)
+        store.showsInDock = true
+        store.hasCompletedOnboarding = true
+
+        let next = SettingsStore(defaults: defaults)
+        #expect(next.palette[2] == green)
+        #expect(next.currentColor == green)
+        #expect(next.currentWidth == 30)
+        #expect(next.currentTool == "laser")
+        #expect(next.laserDuration == 2.5)
+        #expect(next.fadePenDuration == 5)
+        #expect(next.whiteboardColor == "green")
+        #expect(next.whiteboardPattern == "grid")
+        #expect(next.countdown == .off)
+        #expect(next.qualityPreset == "native")
+        #expect(next.videoCodec == "h264")
+        #expect(!next.showsCursor)
+        #expect(next.highlightsClicks)
+        #expect(next.recordsSystemAudio)
+        #expect(!next.recordsMicrophone)
+        #expect(next.microphoneID == "mic")
+        #expect(next.timeLimitMinutes == 45)
+        #expect(next.lastRegion == region)
+        #expect(next.cameraID == "cam")
+        #expect(next.backgroundMode == .replace)
+        #expect(next.blurStrength == 0.8)
+        #expect(next.backgroundReplacement == .image(URL(filePath: "/tmp/board.png")))
+        #expect(next.bubbleShape == "roundedRect")
+        #expect(next.bubbleSize == "large")
+        #expect(next.bubbleCustomHeight == 222)
+        #expect(next.bubblePosition == position)
+        #expect(next.mirrorsCamera)
+        #expect(next.libraryFolder.path(percentEncoded: false) == "/Volumes/Disk 1/Lektionen ü/")
+        #expect(next.showsInDock)
+        #expect(next.hasCompletedOnboarding)
+
+        // Going back to "system default" has to persist too.
+        next.microphoneID = nil
+        next.bubblePosition = nil
+        let last = SettingsStore(defaults: defaults)
+        #expect(last.microphoneID == nil)
+        #expect(last.bubblePosition == nil)
+    }
+
+    @Test func assignedValuesAreKeptInRange() {
+        let store = SettingsStore(defaults: defaults)
+        store.widthIndex = 9
+        #expect(store.widthIndex == 3)
+        store.widthIndex -= 10
+        #expect(store.widthIndex == 0)
+        store.palette = [SettingsColor(red: 5, green: 0, blue: 0)]
+        #expect(store.palette == SettingsStore.defaultPalette)
+        store.widthPresets = []
+        #expect(store.widthPresets == SettingsStore.defaultWidthPresets)
+        store.colorSelection = .palette(6)
+        #expect(store.currentColor == store.palette[0])
+        store.blurStrength = .nan
+        #expect(store.blurStrength == 0)
+        store.bubbleCustomHeight = 10
+        #expect(store.bubbleCustomHeight == 120)
+        store.timeLimitMinutes = 0
+        #expect(store.timeLimitMinutes == 1)
+    }
+
+    @Test func storedValuesOutOfRangeAreRepairedOnReading() throws {
+        defaults.set(99, forKey: "widthIndex")
+        defaults.set(-4.0, forKey: "laserDuration")
+        defaults.set(4, forKey: "countdown")
+        defaults.set("relative/path", forKey: "libraryFolder")
+        defaults.set(try JSONEncoder().encode(ColorSelection.palette(-1)), forKey: "colorSelection")
+        let store = SettingsStore(defaults: defaults)
+        #expect(store.currentWidth == 16)
+        #expect(store.laserDuration == 0.2)
+        #expect(store.countdown == .three)
+        #expect(store.libraryFolder == SettingsStore.defaultLibraryFolder)
+        #expect(store.currentColor == SettingsStore.defaultPalette[0])
+    }
+
+    @Test func rawStringsConvertToTheOtherModulesEnum() {
+        enum Codec: String { case hevc, h264 }
+        let store = SettingsStore(defaults: defaults)
+        store.videoCodec = "h264"
+        #expect(store.value(\.videoCodec, default: Codec.hevc) == .h264)
+        store.videoCodec = "removed-in-a-later-version"
+        #expect(store.value(\.videoCodec, default: Codec.hevc) == .hevc)
+    }
+
+    @Test func onlyReadersOfAChangedSettingAreNotified() {
+        let store = SettingsStore(defaults: defaults)
+        let notified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = store.currentColor
+        } onChange: {
+            notified.withLock { $0 = true }
+        }
+        store.blurStrength = 0.9
+        store.colorSelection = .palette(0)
+        #expect(!notified.withLock { $0 })
+        store.palette[0] = SettingsColor(red: 0, green: 0, blue: 1)
+        #expect(notified.withLock { $0 })
+    }
+}
