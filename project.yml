@@ -33,6 +33,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
         LSApplicationCategoryType: public.app-category.education
+        NSCameraUseContinuityCameraDeviceType: true
         NSCameraUsageDescription: Chalkcast shows you in the camera bubble while you record a lesson.
         NSMicrophoneUsageDescription: Chalkcast records your voice as part of your lesson.
     entitlements:

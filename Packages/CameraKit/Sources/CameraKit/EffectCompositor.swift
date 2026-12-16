@@ -1,0 +1,158 @@
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import CoreVideo
+import Metal
+
+/// Combines a camera picture and a person mask into the finished frame. Used from the pipeline queue only.
+final class EffectCompositor {
+    private let context: CIContext
+    private let pool = PixelBufferPool()
+    private var background: (replacement: BackgroundReplacement, size: CGSize, image: CIImage)?
+
+    init() {
+        let options: [CIContextOption: Any] = [.cacheIntermediates: false, .name: "CameraKit"]
+        if let device = MTLCreateSystemDefaultDevice() {
+            context = CIContext(mtlDevice: device, options: options)
+        } else {
+            context = CIContext(options: options)
+        }
+    }
+
+    /// Renders one frame and waits until the pixels are there. A missing mask counts as "nobody in the picture", so a
+    /// failed segmentation never shows the room the teacher wanted hidden.
+    /// Returns nil when no output buffer is free.
+    func render(
+        _ picture: CVPixelBuffer,
+        mask: CVPixelBuffer?,
+        effect: BackgroundEffect,
+        mirrored: Bool
+    ) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(picture)
+        let height = CVPixelBufferGetHeight(picture)
+        guard let output = pool.makeBuffer(width: width, height: height) else { return nil }
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+
+        var camera = CIImage(cvPixelBuffer: picture)
+        if mirrored { camera = camera.oriented(.upMirrored) }
+        let result: CIImage
+        if effect.needsMask {
+            var person = mask.map { Self.refine($0, for: bounds) } ?? CIImage(color: .black).cropped(to: bounds)
+            if mirrored { person = person.oriented(.upMirrored) }
+            result = composite(camera, person: person, effect: effect, bounds: bounds)
+        } else {
+            result = camera
+        }
+
+        let destination = CIRenderDestination(pixelBuffer: output)
+        destination.alphaMode = .premultiplied
+        destination.colorSpace = PixelBuffers.sRGB
+        do {
+            try context.startTask(toClear: destination)
+            _ = try context.startTask(toRender: result.cropped(to: bounds), to: destination).waitUntilCompleted()
+        } catch {
+            log.error("Compositing failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        return output
+    }
+
+    private func composite(_ camera: CIImage, person: CIImage, effect: BackgroundEffect, bounds: CGRect) -> CIImage {
+        let behind: CIImage
+        switch effect {
+        case .none:
+            return camera
+        case .remove:
+            behind = CIImage.clear.cropped(to: bounds)
+        case .blur(let strength):
+            behind = Self.blurredRoom(camera, person: person, strength: strength, bounds: bounds)
+        case .replace(.color(let red, let green, let blue)):
+            let color = CIColor(red: red, green: green, blue: blue, alpha: 1, colorSpace: PixelBuffers.sRGB)
+            behind = CIImage(color: color ?? .black).cropped(to: bounds)
+        case .replace(let replacement):
+            behind = backgroundImage(replacement, bounds: bounds)
+        }
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = camera
+        blend.backgroundImage = behind
+        blend.maskImage = person
+        return blend.outputImage ?? CIImage.clear.cropped(to: bounds)
+    }
+
+    /// Scales the mask to the frame, softens its edge, and pulls it slightly inward so the outline does not carry a rim
+    /// of the old background.
+    static func refine(_ mask: CVPixelBuffer, for bounds: CGRect) -> CIImage {
+        // No color management: mask values are amounts, not colors.
+        let raw = CIImage(cvPixelBuffer: mask, options: [.colorSpace: NSNull()])
+        let scaled = raw.transformed(
+            by: CGAffineTransform(scaleX: bounds.width / raw.extent.width, y: bounds.height / raw.extent.height)
+        )
+        // Clamping first keeps a person cut off by the frame solid up to the border.
+        let soft = scaled.clampedToExtent().applyingGaussianBlur(sigma: Double(bounds.height) * 0.003)
+        let levels = CIFilter.colorMatrix()
+        let (low, high) = (0.25, 0.85)
+        let gain = 1 / (high - low)
+        levels.inputImage = soft
+        levels.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
+        levels.gVector = CIVector(x: gain, y: 0, z: 0, w: 0)
+        levels.bVector = CIVector(x: gain, y: 0, z: 0, w: 0)
+        levels.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        levels.biasVector = CIVector(x: -low * gain, y: -low * gain, z: -low * gain, w: 1)
+        let clamp = CIFilter.colorClamp()
+        clamp.inputImage = levels.outputImage
+        return (clamp.outputImage ?? soft).cropped(to: bounds)
+    }
+
+    /// Blurs the room without the person in it. A plain blur would smear skin, hair and clothes into a halo around the
+    /// outline, so every pixel is weighted by how much it belongs to the room and the sum is normalized afterwards.
+    private static func blurredRoom(_ camera: CIImage, person: CIImage, strength: Double, bounds: CGRect) -> CIImage {
+        // Never quite zero: deep inside the person there is no room to sample, and dividing by zero would give black.
+        let smallestWeight = 0.004
+        let weight = CIFilter.colorMatrix()
+        weight.inputImage = person
+        weight.rVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        weight.gVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        weight.bVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        weight.aVector = CIVector(x: smallestWeight - 1, y: 0, z: 0, w: 0)
+        weight.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        guard let weightImage = weight.outputImage else { return camera }
+
+        let weighted = CIFilter.sourceInCompositing()
+        weighted.inputImage = camera
+        weighted.backgroundImage = weightImage
+        let sigma = min(max(strength, 0), 1) * Double(bounds.height) * 0.05
+        return (weighted.outputImage ?? camera)
+            .cropped(to: bounds)
+            .clampedToExtent()
+            .applyingGaussianBlur(sigma: sigma)
+            .unpremultiplyingAlpha()
+            .settingAlphaOne(in: bounds)
+            .cropped(to: bounds)
+    }
+
+    /// The replacement picture at frame size, drawn once and kept until the picture or the frame size changes.
+    private func backgroundImage(_ replacement: BackgroundReplacement, bounds: CGRect) -> CIImage {
+        if let background, background.replacement == replacement, background.size == bounds.size {
+            return background.image
+        }
+        let picture: CGImage? =
+            switch replacement {
+            case .color: nil
+            case .image(let image): image.cgImage
+            case .builtIn(let builtIn): builtIn.makeImage(width: Int(bounds.width), height: Int(bounds.height))
+            }
+        var image = CIImage(color: .black).cropped(to: bounds)
+        if let picture, let buffer = PixelBuffers.make(width: Int(bounds.width), height: Int(bounds.height)) {
+            PixelBuffers.draw(into: buffer) { context, rect in
+                // Transparent parts of a picture must not let the room or the desktop through.
+                context.setFillColor(CGColor(gray: 1, alpha: 1))
+                context.fill(rect)
+                context.interpolationQuality = .high
+                let size = CGSize(width: picture.width, height: picture.height)
+                context.draw(picture, in: PixelBuffers.aspectFill(size, in: rect))
+            }
+            image = CIImage(cvPixelBuffer: buffer)
+        }
+        background = (replacement, bounds.size, image)
+        return image
+    }
+}
