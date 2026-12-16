@@ -432,12 +432,12 @@ import Testing
 
 @Suite(.serialized) struct RecoveryTests {
     /// Records in another process, kills it without warning and recovers the file.
-    @Test func killedRecordingIsRecovered() async throws {
+    @Test(arguments: [false, true]) func killedRecordingIsRecovered(isStill: Bool) async throws {
         let library = try TemporaryLibrary()
         let process = Process()
         process.executableURL = Bundle(for: TemporaryLibrary.self).bundleURL.deletingLastPathComponent()
             .appending(path: "CaptureKitProbe")
-        process.arguments = ["crash", library.url.path]
+        process.arguments = ["crash", library.url.path] + (isStill ? ["still"] : [])
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
@@ -460,11 +460,12 @@ import Testing
         #expect(movie.duration > recorded - 3 && movie.duration < recorded + 0.5)
         #expect(movie.videoEnd > recorded - 3 && movie.audioEnds.allSatisfy { $0 > recorded - 3 })
         #expect(zip(movie.frames, movie.frames.dropFirst()).allSatisfy { $0.time < $1.time })
+        #expect(library.inProgress.isEmpty)
+        #expect(await RecordingRecovery.interruptedRecordings(in: library.url).isEmpty)
+        if isStill { return }
         let beeps = movie.beeps(track: 0)
         let offsets = movie.flashes.dropLast().compactMap { flash in beeps.map { abs($0 - flash) }.min() }
         #expect(offsets.count >= 4 && offsets.allSatisfy { $0 < 0.02 })
-        #expect(library.inProgress.isEmpty)
-        #expect(await RecordingRecovery.interruptedRecordings(in: library.url).isEmpty)
     }
 
     @Test func runningRecordingsAndJunkAreLeftAlone() async throws {

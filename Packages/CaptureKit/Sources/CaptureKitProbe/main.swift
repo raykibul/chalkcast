@@ -4,7 +4,7 @@ import Foundation
 
 // Records synthetic input; needs no permissions.
 //
-//   CaptureKitProbe crash <folder>            records until it is killed
+//   CaptureKitProbe crash <folder> [still]    records until it is killed; "still": one picture and no sound
 //   CaptureKitProbe soak <folder> <minutes>   records in real time and reports CPU, memory and dropped frames
 //
 // For a soak: swift run -c release --package-path Packages/CaptureKit CaptureKitProbe soak <folder> 10
@@ -99,7 +99,7 @@ func soak(_ configuration: RecordingConfiguration, minutes: Double) async throws
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 3 else {
-    say("usage: CaptureKitProbe crash <folder> | soak <folder> <minutes>")
+    say("usage: CaptureKitProbe crash <folder> [still] | soak <folder> <minutes>")
     exit(2)
 }
 var configuration = RecordingConfiguration(
@@ -112,7 +112,13 @@ var configuration = RecordingConfiguration(
 switch arguments[1] {
 case "crash":
     configuration.preset = .small
-    let session = RecordingSession(configuration: configuration, source: SyntheticCaptureSource())
+    var script = SyntheticCaptureSource.Script()
+    if arguments.last == "still" {
+        configuration.capturesMicrophone = false
+        configuration.capturesSystemAudio = false
+        script.stillScreen = [0.02..<1000]
+    }
+    let session = RecordingSession(configuration: configuration, source: SyntheticCaptureSource(script: script))
     try await session.prepare()
     try await session.beginWriting()
     say("recording")

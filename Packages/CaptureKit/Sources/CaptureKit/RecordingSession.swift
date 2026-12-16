@@ -348,27 +348,24 @@ public actor RecordingSession {
     /// Keeps all tracks moving while the source has nothing to say, so that fragments are complete up to about a
     /// second ago whenever the app dies.
     private func tick(at now: CMTime) {
-        lastTick = max(lastTick, now)
+        guard now >= lastTick else { return }
+        lastTick = now
         guard case .recording = state, let writer, timeline.isOpen, let fileNow = timeline.fileTime(for: now) else {
             return
         }
         if let failure = writer.failure { return captureEnded(failure) }
 
-        do {
-            // Stay behind the present: frames and sound for it may still be on their way.
-            let margin = CMTime(value: 1, timescale: 2)
-            if let start = unseededStart {
-                if fileNow - start > margin { seedSegment() }
-            } else if let frame = recordedFrame, !frame.isWritten {
-                write(frame.pixels, at: timeline.fileTime(for: frame.time) ?? .zero, isRepeat: true)
-            } else if let frame = recordedFrame, let lastVideoTime,
-                fileNow - margin - lastVideoTime >= CMTime(value: 1, timescale: 1)
-            {
-                write(frame.pixels, at: fileNow - margin, isRepeat: true)
-            }
-        }
         let second = CMTime(value: 1, timescale: 1)
-        writer.fillAudio(to: fileNow - second, slack: CMTimeMultiplyByRatio(second, multiplier: 1, divisor: 2))
+        // Stay behind the present: frames and sound for it may still be on their way.
+        let margin = CMTime(value: 1, timescale: 2)
+        if let start = unseededStart {
+            if fileNow - start > margin { seedSegment() }
+        } else if let frame = recordedFrame, !frame.isWritten {
+            write(frame.pixels, at: timeline.fileTime(for: frame.time) ?? .zero, isRepeat: true)
+        } else if let frame = recordedFrame, let lastVideoTime, fileNow - margin - lastVideoTime >= second {
+            write(frame.pixels, at: fileNow - margin, isRepeat: true)
+        }
+        writer.fillAudio(to: fileNow - second, slack: margin)
 
         eventSink.yield(.duration(fileNow.seconds))
         checkMicrophone(at: now)
