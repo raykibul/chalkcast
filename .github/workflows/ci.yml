@@ -12,6 +12,7 @@ jobs:
       - run: brew install xcodegen
       - run: make lint
       - run: make test
+      - run: make test-scripts
       - run: make project
       - run: >
           xcodebuild -project Chalkcast.xcodeproj -scheme Chalkcast -destination 'platform=macOS'

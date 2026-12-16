@@ -120,9 +120,15 @@ final class ControlBarController: FeatureCoordinator {
         test.check("the bar is on screen", panel.isVisible && area.contains(panel.frame), "\(panel.frame)")
         await test.snapshot(content, as: "idle")
 
+        let keyboard = KeyboardWatch()
         test.check("a click on Pen starts drawing", await test.click("Pen", in: panel) && annotation.mode == .draw)
         test.check("the bar lies above the overlay", panel.level > .drawingOverlay && panel.isVisible)
-        test.check("the bar leaves the keyboard to the canvas", !panel.isKeyWindow && NSApp.keyWindow is CanvasPanel)
+        let leavesKeyboard = "the bar leaves the keyboard to the canvas"
+        switch keyboard.result(now: NSApp.keyWindow) {
+        case .canvasHasIt: test.check(leavesKeyboard, true)
+        case .canvasNeverHadIt: test.check(leavesKeyboard, false)
+        case .otherAppTookIt: test.skip(leavesKeyboard, "another app took the keyboard from the canvas")
+        }
         await test.snapshot(content, as: "drawing")
         test.check("Shapes opens its popup", await test.click("Shapes", in: panel) && panel.childWindows?.count == 1)
         if let popup = panel.childWindows?.first, let popupContent = popup.contentView {

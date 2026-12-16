@@ -6,6 +6,14 @@ public struct ChalkcastApp: App {
 
     public init() {}
 
+    /// Runs the app. `makeUpdater` is only called if updates are set up.
+    public static func main(makeUpdater: @escaping @MainActor () -> any AppUpdater) {
+        self.makeUpdater = makeUpdater
+        main()
+    }
+
+    static private(set) var makeUpdater: (@MainActor () -> any AppUpdater)?
+
     public var body: some Scene {
         MenuBarExtra {
             MenuContent(services: delegate.services)
@@ -16,6 +24,7 @@ public struct ChalkcastApp: App {
             SettingsView(services: delegate.services)
         }
         .commands {
+            CommandGroup(replacing: .appInfo) { AboutMenuSection(services: delegate.services) }
             // The standard item opens the window below the drawing overlay.
             CommandGroup(replacing: .appSettings) { SettingsButton(services: delegate.services) }
             // The standard item calls `NSApp.terminate` directly.
@@ -38,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if wasActive { NSApp.activate() }
         }
         services.start()
+        LaunchTime.measure()
     }
 
     /// A click on the Dock icon.
@@ -68,6 +78,8 @@ struct MenuContent: View {
         Divider()
         LibraryMenuSection(services: services)
         SettingsButton(services: services)
+        Divider()
+        AboutMenuSection(services: services)
         Divider()
         QuitButton(services: services)
     }
