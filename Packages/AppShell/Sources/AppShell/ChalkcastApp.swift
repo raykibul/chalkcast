@@ -7,11 +7,14 @@ public struct ChalkcastApp: App {
     public init() {}
 
     public var body: some Scene {
-        MenuBarExtra("Chalkcast", systemImage: "pencil.and.scribble") {
+        MenuBarExtra {
             MenuContent(services: delegate.services)
+        } label: {
+            MenuBarIcon(services: delegate.services)
         }
         Settings {
             SettingsView(services: delegate.services)
+                .excludedFromCapture(by: delegate.services.captureExclusions)
         }
         .commands {
             // The standard item calls `NSApp.terminate` directly.

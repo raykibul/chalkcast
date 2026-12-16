@@ -1,3 +1,5 @@
+import Foundation
+
 /// Library and review windows.
 @MainActor
 final class LibraryCoordinator: FeatureCoordinator {
@@ -7,4 +9,7 @@ final class LibraryCoordinator: FeatureCoordinator {
 
     func start() {}
     func stop() {}
+
+    /// Adds a new recording to the library and opens it for review.
+    func recordingFinished(at url: URL) {}
 }

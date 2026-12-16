@@ -36,20 +36,26 @@ final class AppServices {
     private(set) lazy var camera = CameraCoordinator(services: self)
     private(set) lazy var library = LibraryCoordinator(services: self)
     private(set) lazy var controlBar = ControlBarController(services: self)
+    private(set) lazy var onboarding = OnboardingController(services: self)
 
     private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
     private(set) lazy var quitController = QuitController { [unowned self] in await prepareToQuit() }
 
     var features: [any FeatureCoordinator] {
-        [annotation, recording, camera, library, controlBar] + (selfTestRunner.map { [$0] } ?? [])
+        [annotation, recording, camera, library, controlBar, onboarding] + (selfTestRunner.map { [$0] } ?? [])
     }
 
-    /// Tests pass a sandboxed configuration and a fake provider, and keep the instance alive while they use it.
+    /// Tests pass a sandboxed configuration and a fake provider, and keep the instance alive while they use it. Without
+    /// a provider, a sandbox gets its own: it must neither ask the user for anything nor depend on the Mac's settings.
     init(
         configuration: LaunchConfiguration = .fromCommandLine(),
-        permissionProvider: any PermissionProvider = SystemPermissionProvider()
+        permissionProvider: (any PermissionProvider)? = nil
     ) {
         self.configuration = configuration
+        let permissionProvider =
+            permissionProvider
+            ?? (configuration.sandboxFolder == nil
+                ? SystemPermissionProvider() : SandboxPermissionProvider(usesRealScreen: configuration.usesRealScreen))
         settings = SettingsStore(defaults: configuration.defaults)
         permissions = PermissionsManager(provider: permissionProvider, defaults: configuration.defaults)
         hotkeys = configuration.sandboxFolder == nil ? HotkeyManager() : .inMemory()
