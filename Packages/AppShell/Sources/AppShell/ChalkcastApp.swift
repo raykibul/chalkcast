@@ -14,7 +14,6 @@ public struct ChalkcastApp: App {
         }
         Settings {
             SettingsView(services: delegate.services)
-                .excludedFromCapture(by: delegate.services.captureExclusions)
         }
         .commands {
             // The standard item calls `NSApp.terminate` directly.

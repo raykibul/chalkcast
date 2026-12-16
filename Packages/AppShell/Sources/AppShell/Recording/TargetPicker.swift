@@ -64,7 +64,7 @@ final class TargetPickerWindow {
             self.panel = panel
         }
         // The drawing overlay would catch the clicks meant for this window.
-        if services.state.annotationMode == .draw { services.state.setAnnotationMode(.pointer) }
+        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
         present()
         reload()
     }
@@ -275,12 +275,12 @@ struct TargetPickerView: View {
                     displaySize: display.frame.size,
                     image: picker.thumbnails[display.uuid]
                 )
-                .frame(maxWidth: 360, maxHeight: 190)
                 .overlay {
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(picker.targets.choice == .region ? Color.accentColor : .clear, lineWidth: 3)
-                        .padding(-4)
+                        .padding(-5)
                 }
+                .frame(maxWidth: 360, maxHeight: 190)
                 .onTapGesture { picker.targets.choose(region) }
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)

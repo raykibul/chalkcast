@@ -29,7 +29,7 @@ final class OnboardingController: FeatureCoordinator {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var closeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var reopensAfterQuitting = false
-    @ObservationIgnored private unowned let services: AppServices
+    @ObservationIgnored unowned let services: AppServices
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
     init(services: AppServices, orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) })
@@ -72,7 +72,10 @@ final class OnboardingController: FeatureCoordinator {
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: OnboardingView(onboarding: self, services: services))
+            let host = NSHostingView(rootView: OnboardingView(onboarding: self, services: services))
+            // The title bar is invisible; the content may use its space.
+            host.safeAreaRegions = []
+            window.contentView = host
             window.setContentSize(CGSize(width: 540, height: 460))
             window.center()
             services.captureExclusions.add(window)

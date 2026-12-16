@@ -50,7 +50,6 @@ struct RecordingSettingsPane: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .onAppear { recording.refreshMicrophoneMode() }
     }
 

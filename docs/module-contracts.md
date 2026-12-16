@@ -118,5 +118,8 @@ Shared pieces that every feature in `AppShell` uses:
 - In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:exclusions:content:)` instead of menus and popovers, which take the keyboard from the canvas and appear in recordings. Each feature's controls view should return its buttons without a container, or nothing.
 - In draw mode the overlay catches every click, so call `AnnotationCoordinator.setMode(.pointer)` before showing a dialog or an ordinary window.
 - `observeChanges(of:_:then:)` runs code again whenever observed state changes.
-- Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
+- Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI. While recording, a new window stays invisible for the few frames it takes to hide it from the video.
+- `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
+- `OnboardingController.ask(for:)` is the one way to ask macOS for a permission; call it only when a button was pressed. `quitAndReopen()` saves a running recording and keeps the launch options.
+- In a sandbox nothing is granted until `PermissionsManager.request(_:)` is called, which then grants without asking macOS. Only with `--real-screen` is the status of screen recording the real one.
 - `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true.

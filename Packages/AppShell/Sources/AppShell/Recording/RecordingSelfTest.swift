@@ -28,7 +28,10 @@ extension RecordingCoordinator {
             try await testFlow(test)
         }
         await testMessages(test)
-        await test.snapshot(RecordingSettingsPane(services: services).frame(width: 560, height: 720), as: "settings")
+        await test.snapshot(
+            SettingsView.pane(RecordingSettingsPane(services: services)).frame(width: 560),
+            as: "settings"
+        )
     }
 
     private func testFixIt(_ test: SelfTest) async {
@@ -85,17 +88,35 @@ extension RecordingCoordinator {
     }
 
     private func testFlow(_ test: SelfTest) async throws {
+        services.annotation.setMode(.draw)
         toggle()
         await test.check("countdown starts") { phase == .countdown && countdown.panel.isVisible }
         if let view = countdown.panel.contentView { await test.snapshot(view, as: "countdown") }
         countdown.skip()
         await test.check("recording starts") { phase == .recording }
         test.check("countdown is gone", !countdown.panel.isVisible)
+        await test.check("the canvas has the keyboard again") {
+            services.annotation.surfaces.values.contains { $0.panel?.isKeyWindow == true }
+        }
+        services.annotation.setMode(.idle)
         await test.check("timer runs", within: .seconds(4)) { elapsedSeconds >= 2 }
         test.check("level arrives", meter.loudness > 0)
         await test.snapshot(bar, as: "bar-recording")
         togglePause()
         await test.snapshot(bar, as: "bar-paused")
+        if let panel = services.controlBar.panel {
+            test.check("the bar has the commands", await test.click("More recording commands", in: panel))
+            let popup = panel.childWindows?.first
+            test.check("they open in a popup", popup != nil)
+            if let popup, let view = popup.contentView {
+                let id = CGWindowID(popup.windowNumber)
+                test.check("the popup is hidden", services.captureExclusions.windowIDs.contains(id))
+                await test.snapshot(view, as: "commands")
+                test.check("discard from the bar", await test.click("Discard Recording…", in: popup))
+                test.check("asks first", dialog.panel.isVisible && isRecording)
+                dialog.press("Keep Recording")
+            }
+        }
         togglePause()
         clicks.showRing(at: CGPoint(x: 200, y: 200))
         confirmDiscard()
@@ -135,31 +156,32 @@ extension RecordingCoordinator {
 
         // Everything recorded lies within this window, so the user's screen never gets into the file.
         let area = CGRect(x: 120, y: 160, width: 800, height: 480)
-        let backdrop = Self.colored(
-            .gray,
-            frame: display.appKitRect(of: area.insetBy(dx: -6, dy: -6)),
-            belowOverlay: true
-        )
-        // Stands for the drawing overlay: a window at its level that is not registered as hidden.
-        let drawing = Self.colored(
-            .red,
-            frame: display.appKitRect(of: CGRect(x: 160, y: 200, width: 120, height: 60)),
-            belowOverlay: false
-        )
-        let barPanel = RecordingPanel(.floating, title: "Controls", level: .controlBar)
-        barPanel.setContent(bar.frame(width: 220, height: 60).background(.white))
-        services.captureExclusions.add(barPanel)
-        defer {
-            for window in [backdrop, drawing, barPanel] { window.close() }
-            services.captureExclusions.remove(barPanel)
-        }
+        let backdrop = Self.backdrop(frame: display.appKitRect(of: area.insetBy(dx: -6, dy: -6)))
         func spot(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             display.appKitRect(of: CGRect(x: x, y: y, width: 0, height: 0)).origin
         }
         backdrop.orderFrontRegardless()
-        drawing.orderFrontRegardless()
-        barPanel.setFrameOrigin(spot(400, 280))
-        barPanel.orderFrontRegardless()
+        let barOrigin = services.controlBar.panel?.frame.origin
+        defer {
+            backdrop.close()
+            services.annotation.clear()
+            services.annotation.setMode(.idle)
+            if let barOrigin { services.controlBar.panel?.setFrameOrigin(barOrigin) }
+        }
+        services.controlBar.panel?.setFrameOrigin(spot(330, 280))
+        test.check("control bar is on the backdrop", services.controlBar.panel?.isVisible == true)
+        services.annotation.pick(.pen)
+        services.annotation.pick(.palette(0))
+        services.annotation.pickWidth(3)
+        let overlay = services.annotation.surfaces[display.uuid]?.panel
+        if let overlay {
+            let line = stride(from: CGFloat(160), through: 290, by: 10).map {
+                overlay.convertPoint(fromScreen: spot($0, 230))
+            }
+            await test.drag(line, in: overlay)
+        }
+        test.check("drew on the overlay", overlay != nil)
+        services.annotation.setMode(.pointer)
         targets.choose(SavedRegion(displayUUID: display.uuid, rect: area))
         try await Task.sleep(for: .milliseconds(300))
 
@@ -175,9 +197,15 @@ extension RecordingCoordinator {
         countdown.panel.setContent(Color.green.frame(width: 160, height: 120))
         countdown.panel.setFrameOrigin(spot(680, 560))
         countdown.panel.orderFrontRegardless()
+        if let panel = services.controlBar.panel { _ = await test.click("More recording commands", in: panel) }
         for _ in 0..<4 {
             clicks.showRing(at: spot(240, 540))
             try await Task.sleep(for: .milliseconds(500))
+        }
+        // Otherwise their absence from the video would prove nothing.
+        let popup = services.controlBar.panel?.childWindows?.first
+        for window in [services.controlBar.panel, popup, notices.panel, countdown.panel] {
+            test.check("on screen: \(window?.title ?? "missing")", window?.isVisible == true && window?.alphaValue == 1)
         }
         countdown.panel.orderOut(nil)
         stopRecording()
@@ -192,10 +220,11 @@ extension RecordingCoordinator {
             return frames.map { $0.share(of: local.applying(.init(scaleX: scale, y: scale)), matches) }
         }
         let isBackdrop: (VideoProbe.Color) -> Bool = { $0.isNear(red: 0.5, green: 0.5, blue: 0.5) }
-        let barRect = CGRect(x: 400, y: 210, width: 220, height: 80)
+        let barRect = CGRect(x: 320, y: 215, width: 590, height: 80)
+        let popupRect = CGRect(x: 350, y: 165, width: 220, height: 66)
         let noticeRect = CGRect(x: 400, y: 400, width: 360, height: 140)
         let countdownRect = CGRect(x: 680, y: 430, width: 160, height: 130)
-        let drawingRect = CGRect(x: 165, y: 205, width: 110, height: 50)
+        let drawingRect = CGRect(x: 180, y: 227, width: 90, height: 6)
         let ringRect = CGRect(x: 200, y: 500, width: 80, height: 80)
         func worst(_ values: [Double]) -> Double { values.min() ?? 0 }
         test.check("enough frames", frames.count > 20, "\(frames.count), notice shown at \(shownAt) s")
@@ -203,7 +232,9 @@ extension RecordingCoordinator {
         test.check("a drawing is in every frame", drawingShare > 0.95, "\(drawingShare)")
         let ringFrames = share(ringRect) { $0.red > 0.6 && $0.green > 0.5 && $0.blue < 0.45 }.count { $0 > 0.05 }
         test.check("click rings are in the video", ringFrames >= 8, "\(ringFrames) frames")
-        for (name, rect) in [("control bar", barRect), ("notice", noticeRect), ("countdown", countdownRect)] {
+        for (name, rect) in [
+            ("control bar", barRect), ("popup", popupRect), ("notice", noticeRect), ("countdown", countdownRect),
+        ] {
             let values = share(rect, isBackdrop)
             let visible = values.count { $0 < 0.99 }
             test.check("\(name) is in no frame", visible == 0, "visible in \(visible) of \(values.count)")
@@ -212,16 +243,12 @@ extension RecordingCoordinator {
         try FileManager.default.removeItem(at: file.url)
     }
 
-    private static func colored(_ color: NSColor, frame: CGRect, belowOverlay: Bool) -> NSWindow {
-        let overlay = NSWindow.Level.drawingOverlay
-        let panel = RecordingPanel(
-            .clickThrough,
-            title: "Self-Test",
-            level: belowOverlay ? .init(rawValue: overlay.rawValue - 1) : overlay
-        )
+    private static func backdrop(frame: CGRect) -> NSWindow {
+        let level = NSWindow.Level(rawValue: NSWindow.Level.drawingOverlay.rawValue - 1)
+        let panel = RecordingPanel(.clickThrough, title: "Self-Test", level: level)
         let view = NSView()
         view.wantsLayer = true
-        view.layer?.backgroundColor = color.usingColorSpace(.sRGB)?.cgColor
+        view.layer?.backgroundColor = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
         panel.contentView = view
         panel.setFrame(frame, display: true)
         return panel
@@ -312,8 +339,18 @@ extension OnboardingController {
         }
         finish()
         test.check("window closes", window == nil)
-        for status in [PermissionStatus.notDetermined, .denied] {
-            await test.snapshot(PermissionStatusLabel(status: status).padding(), as: "status-\(status)")
+        // How the steps look before and after a refusal, with permissions of their own.
+        for (name, answer) in [("not-asked", SystemAuthorization.notDetermined), ("refused", .denied)] {
+            let provider = SandboxPermissionProvider(usesRealScreen: false)
+            for permission in Permission.allCases { provider.authorizations[permission] = answer }
+            let other = AppServices(configuration: services.configuration, permissionProvider: provider)
+            for step in Step.allCases where step.permission != nil {
+                other.onboarding.step = step
+                await test.snapshot(
+                    OnboardingView(onboarding: other.onboarding, services: other),
+                    as: "\(step)-\(name)"
+                )
+            }
         }
     }
 }

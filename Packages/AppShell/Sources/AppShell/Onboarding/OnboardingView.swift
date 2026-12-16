@@ -22,6 +22,7 @@ struct OnboardingView: View {
             footer.padding(20)
         }
         .frame(width: 540, height: 460)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private var welcome: some View {
@@ -32,14 +33,18 @@ struct OnboardingView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             VStack(alignment: .leading, spacing: 10) {
-                Label("Your recordings stay on this Mac. There is no account.", systemImage: "lock")
-                Label(
-                    "macOS asks for your permission for the screen, microphone and camera.",
-                    systemImage: "hand.raised"
-                )
-                Label("You decide about each one in the next steps.", systemImage: "checklist")
+                fact("lock", "Your recordings stay on this Mac. There is no account.")
+                fact("hand.raised", "macOS asks for your permission for the screen, microphone and camera.")
+                fact("checklist", "You decide about each one in the next steps.")
             }
             .padding(.top, 8)
+        }
+    }
+
+    private func fact(_ symbol: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(.tint).frame(width: 22).accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
 

@@ -55,7 +55,17 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     // MARK: Work in progress
 
-    private var run: Run?
+    private var run: Run? {
+        didSet {
+            services.captureExclusions.apply =
+                run == nil
+                ? nil
+                : { [weak self] in
+                    self?.updateExclusions()
+                    await self?.exclusionUpdate?.value
+                }
+        }
+    }
     @ObservationIgnored private var startTask: Task<Void, Never>?
     /// Why the capture ended while the countdown was running.
     @ObservationIgnored private var startFailure: RecordingError?
@@ -325,7 +335,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         proceed: @escaping (Bool) -> Void
     ) {
         // The drawing overlay would catch the clicks meant for this window.
-        if services.state.annotationMode == .draw { services.state.setAnnotationMode(.pointer) }
+        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
         let permissions = services.permissions
         fixIt.show(
             problems,
@@ -480,13 +490,10 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// Keeps the hidden windows hidden while windows open and close.
     private func followExclusions() {
-        withObservationTracking {
-            _ = services.captureExclusions.windowIDs
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.updateExclusions()
-                self?.followExclusions()
-            }
+        observeChanges(of: self) {
+            _ = $0.services.captureExclusions.windowIDs
+        } then: {
+            $0.updateExclusions()
         }
     }
 
@@ -507,9 +514,6 @@ final class RecordingCoordinator: FeatureCoordinator {
             exclusionUpdate = nil
         }
     }
-
-    /// Waits until the running recording hides every registered window.
-    func exclusionsApplied() async { await exclusionUpdate?.value }
 
     // MARK: Pausing, discarding
 

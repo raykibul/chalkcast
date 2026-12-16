@@ -89,6 +89,7 @@ struct QualityPicker: View {
     static func sizeEstimate(_ settings: SettingsStore) -> String {
         let preset = settings.value(\.qualityPreset, default: QualityPreset.standard)
         let bytes = preset.bytesPerHour(codec: settings.value(\.videoCodec, default: .hevc))
-        return "about \(bytes.formatted(.byteCount(style: .file))) per hour"
+        let gigabytes = (Double(bytes) / 1e9).formatted(.number.precision(.fractionLength(0...1)))
+        return "about \(gigabytes) GB per hour"
     }
 }

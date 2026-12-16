@@ -60,7 +60,10 @@ final class RecordingPanel: NSPanel {
 
     /// Replaces the content and takes on its size.
     func setContent(_ content: some View) {
-        let host = FirstMouseHostingView(rootView: AnyView(content))
+        let background = styleMask.contains(.titled) ? Color(nsColor: .windowBackgroundColor) : .clear
+        let host = FirstMouseHostingView(rootView: AnyView(content.background(background)))
+        // The title bar is invisible; the content may use its space.
+        host.safeAreaRegions = []
         host.sizingOptions = [.intrinsicContentSize]
         contentView = host
         fitContent()
@@ -69,7 +72,12 @@ final class RecordingPanel: NSPanel {
     func fitContent() {
         guard let contentView else { return }
         contentView.layoutSubtreeIfNeeded()
-        setContentSize(contentView.fittingSize)
+        // The top edge stays where it is when the content grows or shrinks.
+        let size = contentView.fittingSize
+        setFrame(
+            CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height),
+            display: true
+        )
     }
 
     /// Centers the panel on `area`, in AppKit coordinates, without leaving `screen`.
@@ -90,10 +98,7 @@ struct HUDBackground: ViewModifier {
     var cornerRadius: CGFloat = 16
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
-            .background(.regularMaterial, in: shape)
-            .overlay { shape.strokeBorder(.primary.opacity(0.12)) }
+        content.background(PanelBackground(cornerRadius: cornerRadius))
     }
 }
 

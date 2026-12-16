@@ -134,7 +134,7 @@ private struct FixItRow: View {
                 .frame(width: 28)
                 .accessibilityLabel(isFixed ? "Done" : "Needs attention")
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline)
+                Text(isFixed ? fixedTitle : title).font(.headline)
                 if !isFixed {
                     Text(explanation)
                         .font(.callout)
@@ -167,6 +167,14 @@ private struct FixItRow: View {
         case .driveMissing: "The drive for your recordings is not connected"
         case .folderNotWritable: "Chalkcast can’t save to your recordings folder"
         case .diskFull: "There is not enough free space"
+        }
+    }
+
+    private var fixedTitle: String {
+        switch problem {
+        case .screenRecording: "Screen recording is allowed"
+        case .microphoneAccess, .noMicrophone: "The microphone is ready"
+        case .driveMissing, .folderNotWritable, .diskFull: "Your recordings can be saved"
         }
     }
 

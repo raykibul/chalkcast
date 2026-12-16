@@ -58,4 +58,19 @@ import Testing
         #expect(exclusions.windowIDs.isEmpty)
         window.close()
     }
+
+    @Test func aWindowOpenedWhileRecordingStaysInvisibleUntilTheVideoHidesIt() async {
+        let exclusions = CaptureExclusions()
+        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.alphaValue = 0.8
+        var isApplied = false
+        exclusions.apply = { while !isApplied { try? await Task.sleep(for: .milliseconds(5)) } }
+        exclusions.add(window)
+        #expect(window.alphaValue == 0)
+        exclusions.add(window)
+        isApplied = true
+        #expect(await eventually { abs(window.alphaValue - 0.8) < 0.01 })
+    }
 }

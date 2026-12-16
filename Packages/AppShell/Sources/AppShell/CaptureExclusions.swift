@@ -12,14 +12,37 @@ final class CaptureExclusions {
 
     @ObservationIgnored private var windows: [ObjectIdentifier: (window: NSWindow, id: CGWindowID)] = [:]
 
+    /// Set while recording: waits until the video hides every registered window.
+    @ObservationIgnored var apply: (() async -> Void)?
+    /// Windows kept invisible until the video hides them, with the opacity to return to.
+    @ObservationIgnored private var waiting: [ObjectIdentifier: CGFloat] = [:]
+
     /// Call once the window has a window number: with `defer: true` that is when it is first put on screen.
+    ///
+    /// Hiding a new window from a running recording takes a few frames. Until then it stays invisible, so call this
+    /// right after showing the window, or before.
     func add(_ window: NSWindow) {
         guard window.windowNumber > 0 else {
             assertionFailure("Window has no number yet")
             return
         }
-        windows[ObjectIdentifier(window)] = (window, CGWindowID(window.windowNumber))
+        let id = CGWindowID(window.windowNumber)
+        let isNew = !windowIDs.contains(id)
+        windows[ObjectIdentifier(window)] = (window, id)
         windowIDs = Set(windows.values.map(\.id))
+        if isNew, let apply { keepInvisible(window, until: apply) }
+    }
+
+    private func keepInvisible(_ window: NSWindow, until apply: @escaping () async -> Void) {
+        let key = ObjectIdentifier(window)
+        // Already waiting: its own opacity is known.
+        guard waiting[key] == nil else { return }
+        waiting[key] = window.alphaValue
+        window.alphaValue = 0
+        Task {
+            await apply()
+            if let opacity = waiting.removeValue(forKey: key) { window.alphaValue = opacity }
+        }
     }
 
     /// Call when the window closes for good.

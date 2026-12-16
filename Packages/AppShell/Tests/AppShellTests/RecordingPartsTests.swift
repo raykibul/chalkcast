@@ -216,12 +216,6 @@ import Testing
 
 @MainActor
 @Suite struct RecordingPresentationTests {
-    @Test func shortcutsAreReadFromTheirGlyphs() {
-        #expect(KeyboardShortcut(glyphs: "⌥⌘R") == KeyboardShortcut("r", modifiers: [.option, .command]))
-        #expect(KeyboardShortcut(glyphs: "⌃⇧⌘5") == KeyboardShortcut("5", modifiers: [.control, .shift, .command]))
-        #expect(KeyboardShortcut(glyphs: "⌥F12") == nil)
-    }
-
     @Test func timerShowsHoursOnlyWhenNeeded() {
         #expect(RecordingTimer.text(65) == "01:05")
         #expect(RecordingTimer.text(3725) == "1:02:05")

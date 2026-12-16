@@ -12,7 +12,7 @@ struct RecordingMenuSection: View {
         case .notRecording: idle
         case .preparing, .countdown:
             Button("Cancel Recording") { recording.cancelStart() }
-                .keyboardShortcut(services.hotkeys.menuShortcut(for: .toggleRecording))
+                .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleRecording))
         case .recording, .paused: running
         case .finalizing: Text("Saving the Recording…")
         }
@@ -21,7 +21,7 @@ struct RecordingMenuSection: View {
     @ViewBuilder private var idle: some View {
         @Bindable var settings = services.settings
         Button("Start Recording") { recording.startRecording() }
-            .keyboardShortcut(services.hotkeys.menuShortcut(for: .toggleRecording))
+            .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleRecording))
         Button("Record: \(recording.targets.summary)…") { recording.picker.show() }
         Menu("Sound") {
             MicrophonePicker(services: services, recording: recording).pickerStyle(.inline)
@@ -38,9 +38,9 @@ struct RecordingMenuSection: View {
     @ViewBuilder private var running: some View {
         let isPaused = services.state.recordingPhase == .paused
         Button("Stop and Save") { recording.stopRecording() }
-            .keyboardShortcut(services.hotkeys.menuShortcut(for: .toggleRecording))
+            .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleRecording))
         Button(isPaused ? "Continue Recording" : "Pause") { recording.togglePause() }
-            .keyboardShortcut(services.hotkeys.menuShortcut(for: .togglePause))
+            .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .togglePause))
         Button("Take Screenshot") { recording.takeScreenshot() }
         Divider()
         Button("Start Over…") { recording.confirmRestart() }
@@ -74,32 +74,5 @@ struct MenuBarIcon: View {
         case .paused: "Chalkcast, recording paused"
         case .finalizing: "Chalkcast, saving the recording"
         }
-    }
-}
-
-extension HotkeyManager {
-    /// The global shortcut as a menu shows it.
-    func menuShortcut(for action: HotkeyAction) -> KeyboardShortcut? {
-        shortcutDescription(for: action).flatMap(KeyboardShortcut.init(glyphs:))
-    }
-}
-
-extension KeyboardShortcut {
-    /// Reads text such as "⌥⌘R". Nil for function keys and others that take more than one character.
-    init?(glyphs: String) {
-        var modifiers: EventModifiers = []
-        var key = glyphs[...]
-        while let first = key.first, key.count > 1 {
-            switch first {
-            case "⌃": modifiers.insert(.control)
-            case "⌥": modifiers.insert(.option)
-            case "⇧": modifiers.insert(.shift)
-            case "⌘": modifiers.insert(.command)
-            default: return nil
-            }
-            key = key.dropFirst()
-        }
-        guard let character = key.lowercased().first, !character.isWhitespace else { return nil }
-        self.init(KeyEquivalent(character), modifiers: modifiers)
     }
 }

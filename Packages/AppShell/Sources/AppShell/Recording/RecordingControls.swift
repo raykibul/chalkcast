@@ -1,8 +1,7 @@
 import PlatformKit
 import SwiftUI
 
-/// Recording section of the control bar. Uses no menus or popovers: those are windows of their own, which would appear
-/// in the video before they could be hidden.
+/// Recording section of the control bar.
 struct RecordingControls: View {
     let services: AppServices
 
@@ -23,12 +22,12 @@ struct RecordingControls: View {
     }
 
     @ViewBuilder private var idle: some View {
-        BarButton("Start recording", hint: hint(.toggleRecording)) {
+        ControlBarButton("Start recording", hint: hint(.toggleRecording)) {
             recording.toggle()
         } icon: {
             Image(systemName: "record.circle.fill").foregroundStyle(.red).font(.system(size: 18))
         }
-        BarButton("Choose what to record", hint: recording.targets.summary) {
+        ControlBarButton("Choose what to record", hint: recording.targets.summary) {
             recording.picker.show()
         } icon: {
             Image(systemName: recording.targets.symbol)
@@ -36,7 +35,7 @@ struct RecordingControls: View {
     }
 
     @ViewBuilder private var starting: some View {
-        BarButton("Cancel recording", hint: hint(.toggleRecording)) {
+        ControlBarButton("Cancel recording", hint: hint(.toggleRecording)) {
             recording.cancelStart()
         } icon: {
             Image(systemName: "stop.circle").foregroundStyle(.red).font(.system(size: 18))
@@ -46,12 +45,12 @@ struct RecordingControls: View {
 
     @ViewBuilder private var running: some View {
         let isPaused = services.state.recordingPhase == .paused
-        BarButton("Stop and save", hint: hint(.toggleRecording)) {
+        ControlBarButton("Stop and save", hint: hint(.toggleRecording)) {
             recording.stopRecording()
         } icon: {
             Image(systemName: "stop.circle.fill").foregroundStyle(.red).font(.system(size: 18))
         }
-        BarButton(isPaused ? "Continue recording" : "Pause", hint: hint(.togglePause)) {
+        ControlBarButton(isPaused ? "Continue recording" : "Pause", hint: hint(.togglePause)) {
             recording.togglePause()
         } icon: {
             Image(systemName: isPaused ? "play.fill" : "pause.fill")
@@ -65,25 +64,56 @@ struct RecordingControls: View {
             LevelMeter(model: recording.meter).frame(width: 44, height: 5).padding(.horizontal, 6)
         }
         if let problem = recording.problems.last {
-            BarButton(problem.notice.title, hint: "click for details") {
+            ControlBarButton(problem.notice.title, hint: "click for details") {
                 recording.showProblems()
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
         }
-        BarButton("Start over") {
-            recording.confirmRestart()
-        } icon: {
-            Image(systemName: "arrow.counterclockwise")
-        }
-        BarButton("Discard recording") {
-            recording.confirmDiscard()
-        } icon: {
-            Image(systemName: "trash")
-        }
+        MoreButton(services: services)
     }
 
     private func hint(_ action: HotkeyAction) -> String? { services.hotkeys.shortcutDescription(for: action) }
+}
+
+/// The rarely used commands. They have words because an icon for "discard" looks like the one that clears drawings.
+private struct MoreButton: View {
+    let services: AppServices
+    @State private var isOpen = false
+
+    var body: some View {
+        ControlBarButton("More recording commands", systemImage: "ellipsis", isSelected: isOpen) { isOpen.toggle() }
+            .controlBarPopup(isPresented: $isOpen, exclusions: services.captureExclusions) {
+                RecordingCommands(recording: services.recording) { isOpen = false }
+            }
+    }
+}
+
+struct RecordingCommands: View {
+    let recording: RecordingCoordinator
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            command("Take Screenshot", "camera.viewfinder") { recording.takeScreenshot() }
+            command("Start Over…", "arrow.counterclockwise") { recording.confirmRestart() }
+            command("Discard Recording…", "trash") { recording.confirmDiscard() }
+        }
+    }
+
+    private func command(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        ControlBarButton(title) {
+            close()
+            action()
+        } icon: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).frame(width: 20)
+                Text(title).font(.system(size: 13, weight: .regular))
+            }
+            .padding(.horizontal, 8)
+            .frame(width: 190, alignment: .leading)
+        }
+    }
 }
 
 struct RecordingTimer: View {
@@ -110,35 +140,5 @@ struct RecordingTimer: View {
         let pattern: Duration.TimeFormatStyle.Pattern =
             seconds < 3600 ? .minuteSecond(padMinuteToLength: 2) : .hourMinuteSecond
         return Duration.seconds(seconds).formatted(.time(pattern: pattern))
-    }
-}
-
-/// The title is the tooltip and the VoiceOver label.
-private struct BarButton<Icon: View>: View {
-    private let title: String
-    private let hint: String?
-    private let action: () -> Void
-    private let icon: Icon
-    @State private var isHovered = false
-
-    init(_ title: String, hint: String? = nil, action: @escaping () -> Void, @ViewBuilder icon: () -> Icon) {
-        self.title = title
-        self.hint = hint
-        self.action = action
-        self.icon = icon()
-    }
-
-    var body: some View {
-        Button(action: action) {
-            icon
-                .font(.system(size: 14, weight: .medium))
-                .frame(minWidth: 28, minHeight: 28)
-                .background(.primary.opacity(isHovered ? 0.08 : 0), in: .rect(cornerRadius: 7))
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(hint.map { "\(title) (\($0))" } ?? title)
-        .accessibilityLabel(title)
     }
 }
