@@ -22,9 +22,13 @@ final class SelfTestReport: Sendable {
 
     private let folder: URL
     private let contents = Mutex(Contents())
+    private let currentLimit = Mutex(0)
+    private let quit: @Sendable () -> Void
 
-    init(folder: URL) {
+    /// `quit` ends a run that takes too long.
+    init(folder: URL, quit: @escaping @Sendable () -> Void = { _exit(2) }) {
         self.folder = folder
+        self.quit = quit
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         contents.withLock { write(&$0) }
     }
@@ -54,12 +58,18 @@ final class SelfTestReport: Sendable {
         }
     }
 
-    /// Ends the process even when the main thread hangs, so a test never leaves an overlay on the screen.
-    func startWatchdog(after seconds: TimeInterval) {
+    /// Ends the process if the next call does not come within `seconds`, even when the main thread hangs, so a test
+    /// never leaves an overlay on the screen.
+    func limit(_ feature: String, to seconds: TimeInterval) {
+        let number = currentLimit.withLock {
+            $0 += 1
+            return $0
+        }
         Thread.detachNewThread { [self] in
             Thread.sleep(forTimeInterval: seconds)
-            add(.init(feature: "Report", name: "finished in time", passed: false, detail: "stopped after \(seconds) s"))
-            _exit(2)
+            guard currentLimit.withLock({ $0 == number }) else { return }
+            add(.init(feature: feature, name: "finished in time", passed: false, detail: "stopped after \(seconds) s"))
+            quit()
         }
     }
 

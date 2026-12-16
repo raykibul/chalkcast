@@ -131,31 +131,36 @@ extension CameraCoordinator {
         await test.check("a second click closes them") { bar.childWindows?.isEmpty ?? true }
     }
 
-    /// Windows that ask something have to lie above a full-screen whiteboard.
+    /// Windows that ask something must not end up behind a full-screen whiteboard.
     private func testWindowsForClicks(_ test: SelfTest) async {
         guard let annotation = services?.annotation else { return }
+        if annotation.whiteboard.isVisible { annotation.toggleWhiteboard() }
+        annotation.setMode(.idle)
         settings.whiteboardIsWindowed = false
-        annotation.toggleWhiteboard()
-        await test.check("the whiteboard covers the screen") { annotation.whiteboard.isFullScreen }
 
+        annotation.toggleWhiteboard()
+        test.check("the whiteboard covers the screen", annotation.whiteboard.isFullScreen && annotation.mode == .draw)
         access.show()
+        test.check("it makes room for the permission window", !annotation.whiteboard.isVisible)
+        test.check("and the mode is the one before the whiteboard", annotation.mode == .idle)
         if let window = access.window {
             let middle = CGPoint(x: window.frame.midX, y: window.frame.midY)
-            await test.check("the permission window can be clicked over the whiteboard", within: .milliseconds(900)) {
+            await test.check("the permission window can be clicked", within: .milliseconds(900)) {
                 ownWindow(at: middle) === window
             }
+        } else {
+            test.check("the permission window opens", false)
         }
         access.close()
 
+        annotation.toggleWhiteboard()
+        test.check("the whiteboard comes back", annotation.whiteboard.isFullScreen)
         chooseOwnPicture()
         let panel = NSApp.windows.lazy.compactMap { $0 as? NSOpenPanel }.first { $0.isVisible }
-        await test.check("the picture chooser lies above the whiteboard") {
-            (panel?.level ?? .normal) > .whiteboard && annotation.mode == .pointer
-        }
+        test.check("the picture chooser opens", panel != nil)
+        test.check("without the whiteboard", !annotation.whiteboard.isVisible && annotation.mode == .idle)
         panel?.cancel(nil)
         await test.check("and closes") { panel?.isVisible != true }
-        if annotation.whiteboard.isVisible { annotation.toggleWhiteboard() }
-        annotation.setMode(.idle)
     }
 
     private func testSettingsPane(_ test: SelfTest) async throws {

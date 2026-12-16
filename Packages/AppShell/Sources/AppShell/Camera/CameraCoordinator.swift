@@ -164,7 +164,6 @@ final class CameraCoordinator: FeatureCoordinator {
         guard !isOn else { return }
         permissions.refresh()
         if needsAccess {
-            stopDrawing()
             access.show()
             return
         }
@@ -181,11 +180,6 @@ final class CameraCoordinator: FeatureCoordinator {
         notice.hide()
         syncBubble()
         update()
-    }
-
-    /// The drawing overlay would catch the clicks meant for a window.
-    private func stopDrawing() {
-        if let services, services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
     }
 
     var needsAccess: Bool { system.needsPermission && permissions.status(for: .camera) != .granted }
@@ -399,7 +393,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     /// Lets the teacher pick a picture file as background.
     func chooseOwnPicture() {
-        stopDrawing()
+        services?.annotation.uncoverWindows()
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = "Choose a picture to show behind you."
@@ -410,8 +404,6 @@ final class CameraCoordinator: FeatureCoordinator {
             guard response == .OK, let url = panel.url else { return }
             Task { await self?.useOwnPicture(url) }
         }
-        // Above a full-screen whiteboard. Opening the panel sets a level of its own.
-        panel.level = .controlBarPopup
         captureExclusions.add(panel)
     }
 

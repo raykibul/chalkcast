@@ -30,6 +30,7 @@ final class CameraAccessWindow {
     }
 
     func show() {
+        uncoverWindows()
         if window == nil {
             let window = NSPanel(
                 contentRect: .init(x: 0, y: 0, width: 380, height: 300),
@@ -41,6 +42,8 @@ final class CameraAccessWindow {
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
+            // Above other apps, but below the question that macOS asks.
+            window.level = .floating
             window.hidesOnDeactivate = false
             window.isMovableByWindowBackground = true
             window.contentView = NSHostingView(
@@ -63,8 +66,6 @@ final class CameraAccessWindow {
             }
         }
         if let window {
-            // Above a full-screen whiteboard, which stays open when drawing stops.
-            window.level = .controlBarPopup
             orderFront(window)
             if window.isVisible {
                 NSApp.activate()
@@ -88,21 +89,18 @@ final class CameraAccessWindow {
 
     /// What "Continue" does.
     func ask() async {
-        makeWayForSystem()
+        uncoverWindows()
         if await permissions.request(.camera) == .granted { finish() }
     }
 
     /// What "Open System Settings" does.
     func openSettings() {
-        makeWayForSystem()
+        uncoverWindows()
         permissions.openSystemSettings(for: .camera)
     }
 
-    /// The system's question and System Settings open below our floating windows.
-    private func makeWayForSystem() {
-        window?.level = .floating
-        if let services, services.annotation.whiteboard.isFullScreen { services.annotation.setMode(.idle) }
-    }
+    /// The teacher may have started drawing again since the window opened.
+    private func uncoverWindows() { services?.annotation.uncoverWindows() }
 
     /// macOS does not say when the teacher flips the switch in System Settings.
     private func watch() {

@@ -380,7 +380,6 @@ private final class Fixture {
         #expect(fixture.permissions.requests.isEmpty, "the explanation comes first")
         #expect(fixture.services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber)))
         #expect(fixture.services.state.annotationMode == .pointer, "drawing would catch the clicks")
-        #expect(window.level > .whiteboard)
         #expect(!fixture.camera.isOn && fixture.hardware.runningCount == 0)
         await fixture.camera.access.ask()
         #expect(window.level < .drawingOverlay, "the system's question must not end up below it")
