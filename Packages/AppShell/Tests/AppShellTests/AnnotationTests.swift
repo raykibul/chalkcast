@@ -83,15 +83,35 @@ private func line(_ y: CGFloat = 0) -> AddFigures {
     }
 
     @Test func steadyDrawingIsSavedWithoutQuitting() async {
-        let store = WhiteboardStore(folder: folder, delay: .milliseconds(30))
+        let store = WhiteboardStore(folder: folder, delay: .milliseconds(100))
         let board = store.load()
-        // Never pauses for as long as the delay.
-        for index in 0..<15 {
+        // Never pauses for as long as the delay, so a save that waits for a pause would not come.
+        var isSaved = false
+        for index in 0..<400 where !isSaved {
             board.currentPage.perform(line(CGFloat(index)))
-            try? await Task.sleep(for: .milliseconds(10))
+            try? await Task.sleep(for: .milliseconds(5))
+            isSaved = FileManager.default.fileExists(atPath: file.path)
         }
-        #expect(await eventually { FileManager.default.fileExists(atPath: file.path) })
+        #expect(isSaved)
         await store.finish()
+    }
+
+    @Test func aFailedSaveIsTriedAgain() async throws {
+        // A file where the folder should be.
+        try FileManager.default.createDirectory(
+            at: folder.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? FileManager.default.removeItem(at: folder)
+        try Data().write(to: folder)
+        let store = WhiteboardStore(folder: folder)
+        let board = store.load()
+        board.currentPage.perform(line())
+        await store.finish()
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try FileManager.default.removeItem(at: folder)
+        await store.finish()
+        #expect(WhiteboardStore(folder: folder).load().pages.map(\.canvas) == board.pages.map(\.canvas))
     }
 
     @Test func anUntouchedBoardWritesNothing() async {
@@ -155,7 +175,43 @@ private func line(_ y: CGFloat = 0) -> AddFigures {
         annotation.clear()
         #expect(!annotation.canClear)
         annotation.undo()
+        #expect(other.document.canvas.figures.count == 1)
+        annotation.undo()
         #expect(active.document.canvas.figures.count == 1)
+    }
+
+    @Test func clearingSeveralDisplaysIsOneStep() throws {
+        let top = Display(id: "top", frame: CGRect(x: 0, y: 600, width: 800, height: 600))
+        annotation.displaysChanged(to: [left, right, top])
+        let active = try #require(annotation.activeController)
+        let others = annotation.surfaces.values.map(\.controller).filter { $0 !== active }
+        var counts: [Int] { others.map(\.document.canvas.figures.count) }
+        for other in others { other.document.perform(line()) }
+        annotation.clear()
+        #expect(counts == [0, 0])
+        #expect(annotation.canUndo)
+        annotation.undo()
+        #expect(counts == [1, 1])
+        #expect(!annotation.canUndo && annotation.canRedo)
+        annotation.redo()
+        #expect(counts == [0, 0])
+        // What was drawn afterwards comes first.
+        active.document.perform(line())
+        annotation.undo()
+        #expect(active.document.canvas.figures.isEmpty)
+        #expect(counts == [0, 0])
+    }
+
+    @Test func drawModeEndsForWindowsAndBeforeQuitting() async {
+        services.state.setAnnotationMode(.draw)
+        annotation.uncoverWindows()
+        #expect(annotation.mode == .pointer)
+        services.state.setAnnotationMode(.draw)
+        #expect(await annotation.prepareToQuit())
+        #expect(annotation.mode == .pointer)
+        services.state.setAnnotationMode(.idle)
+        annotation.uncoverWindows()
+        #expect(annotation.mode == .idle)
     }
 
     @Test func aSavedWindowFrameIsUsedOnlyWhileReachable() {

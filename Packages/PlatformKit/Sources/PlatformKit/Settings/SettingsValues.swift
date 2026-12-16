@@ -51,23 +51,38 @@ public enum BackgroundChoice: Codable, Hashable, Sendable {
     case builtIn(String)
 }
 
-/// Where the teacher left the camera bubble.
-public struct BubblePosition: Codable, Hashable, Sendable {
+/// How the teacher left the camera bubble on one display.
+public struct BubblePlacement: Codable, Hashable, Sendable {
     /// `CGDisplayCreateUUIDFromDisplayID` as a string; display ids change between restarts. Nil = main display.
     public var displayUUID: String?
     /// The bubble's center as a fraction (0 to 1) of the display's visible frame, so that it survives a
     /// change of resolution. The unit and axis direction are AppKit's: (0, 0) is the bottom left.
     public var center: CGPoint
+    /// Raw value of CameraKit's `BubbleCorner` if the bubble sits in one. Goes before `center`.
+    public var corner: String?
+    /// As `SettingsStore.bubbleSize`.
+    public var size: String
+    /// As `SettingsStore.bubbleCustomHeight`.
+    public var customHeight: Double?
 
-    public init(displayUUID: String? = nil, center: CGPoint) {
+    public init(
+        displayUUID: String? = nil,
+        center: CGPoint,
+        corner: String? = nil,
+        size: String,
+        customHeight: Double? = nil
+    ) {
         self.displayUUID = displayUUID
         self.center = center
+        self.corner = corner
+        self.size = size
+        self.customHeight = customHeight
     }
 }
 
 /// The region recorded last, offered again next time.
 public struct SavedRegion: Codable, Hashable, Sendable {
-    /// See `BubblePosition.displayUUID`.
+    /// See `BubblePlacement.displayUUID`.
     public var displayUUID: String?
     /// In whatever display coordinates the caller uses for `CaptureTarget.region`. May no longer fit the display.
     public var rect: CGRect

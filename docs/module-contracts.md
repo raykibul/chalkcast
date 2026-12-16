@@ -56,7 +56,7 @@ final class CanvasLayerView: NSView         // hosts the CAMetalLayer, owns the 
 enum QualityPreset: String, CaseIterable { case small, standard, smooth, native }
 enum VideoCodec: String, CaseIterable { case hevc, h264 }
 enum CaptureTarget: Sendable { case display(CGDirectDisplayID), window(CGWindowID), region(CGDirectDisplayID, CGRect) }
-struct RecordingConfiguration: Sendable     // target, preset, codec, mic device id?, system audio, cursor, excluded window ids, output folder, title
+struct RecordingConfiguration: Sendable     // target, preset, codec, mic on/off, mic device id?, system audio, cursor, excluded window ids, output folder, title
 protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream); tests: SyntheticCaptureSource
 actor RecordingSession {
     init(configuration: RecordingConfiguration, source: any CaptureSource)
@@ -66,7 +66,10 @@ actor RecordingSession {
     func pause() async; func resume() async
     func stop() async throws -> FinishedRecording
     func cancel() async
+    func updateExcludedWindows(_: [CGWindowID]) async throws
+    var statistics: RecordingStatistics { get }   // frames written, dropped, repeated
 }
+enum RecordingError                         // thrown by the session and carried by stopped(error)
 enum ShareableContent                       // list displays and windows
 enum MicrophoneDevices
 enum RecordingRecovery                      // list and recover .inprogress/ files
@@ -83,39 +86,29 @@ struct BubbleGeometry                       // snap, clamp, resize math
 enum CameraDevices
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
 final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread
-final class CameraBubbleView: NSView        // CAMetalLayer, shape mask
+final class CameraBubbleView: NSView        // CAMetalLayer, shape mask; isVisible(at:) for letting clicks through
 ```
 
 ## LibraryKit
 
 ```swift
 @Model final class RecordingItem
-@MainActor @Observable final class LibraryStore {
-    init(folder: URL, storeURL: URL?, thumbnailFolder: URL) throws   // nil storeURL = in memory
-    var recordings: [RecordingItem] { get }; func items(matching: String, sortedBy: LibrarySort) -> [RecordingItem]
-    func add(_: URL, date: Date?) async throws -> RecordingItem      // file stays where it is; title comes from its name
-    func rename(_: RecordingItem, to: String) throws; func delete(_: RecordingItem) throws   // delete = Trash
-    func trim(_: RecordingItem, keeping: CMTimeRange, method: TrimMethod, progress:) async throws -> TrimResult   // in place
-    func thumbnail(for: RecordingItem) async throws -> URL
-    func rescan() async throws -> RescanSummary; func changeFolder(to: URL) async throws -> RescanSummary
-}
-enum ThumbnailGenerator
-enum Trimmer                                // plan(for:keeping:method:) tells the real range; .passthrough starts on a keyframe, .reencode is exact
-enum Exporter; enum ExportPreset: String, CaseIterable { case original, hd1080 = "1080p", hd720 = "720p" }
+@MainActor final class LibraryStore { init(folder: URL, storeURL: URL?, thumbnailFolder: URL) /* nil storeURL = in memory */; add, rename, delete (to Trash), rescan, search, sort }
+enum ThumbnailGenerator; enum Trimmer; enum Exporter   // Trimmer is passthrough when possible; Exporter presets: original, 1080p, 720p
 enum RecordingFileName                      // "YYYY-MM-DD HH.mm – <title>.mp4"
-enum LibraryError: LocalizedError
 ```
 
 ## AppShell
 
 Shared pieces that every feature in `AppShell` uses:
 
-- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`.
+- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`; a question may be asked there, since `uncoverWindows()` was called before.
+- Never call `runModal()` from a `Task` or `DispatchQueue.main`: it blocks the main queue, so `quit()` cannot finish until the dialog is answered. Use `beginSheetModal(for:)` or `begin`, or, if it has to be modal, start it with `RunLoop.main.perform`.
 - `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
 - In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:exclusions:content:)` instead of menus and popovers, which take the keyboard from the canvas and appear in recordings. Each feature's controls view should return its buttons without a container, or nothing.
-- In draw mode the overlay catches every click, so call `AnnotationCoordinator.setMode(.pointer)` before showing a dialog or an ordinary window.
+- Call `AnnotationCoordinator.uncoverWindows()` before showing a dialog or an ordinary window. It ends draw mode, in which the overlay catches every click, and hides a full-screen whiteboard, which would cover the window. Drawings and pages are kept.
 - `LibraryCoordinator.recordingFinished(at:)` adds a finished file and opens its review window; `showLibrary()` opens the library.
-- `AnnotationCoordinator.uncoverWindows()` does that, and also hides a full-screen board. The library's windows and dialogs call it themselves.
 - `observeChanges(of:_:then:)` runs code again whenever observed state changes.
 - Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
-- `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true.
+- `AppServices.camera`: `toggle()`, `isOn`, `status`, and `pipeline` for other consumers of the camera picture. In a sandbox, setting `cameraID` to `"photo"` shows a photo of a person, which the background effects need.
+- `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true. Each feature has 120 s; after that the app ends itself.

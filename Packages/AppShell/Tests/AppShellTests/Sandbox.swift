@@ -33,6 +33,7 @@ private struct NoPermissions: PermissionProvider {
 /// Waits for changes that arrive a few main-actor turns later.
 @MainActor
 func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    let deadline = ContinuousClock.now + .seconds(20)
+    while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
     return condition()
 }

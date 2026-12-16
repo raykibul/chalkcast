@@ -30,6 +30,8 @@ final class AnnotationCoordinator: FeatureCoordinator {
     @ObservationIgnored private let colorPicker: CustomColorPicker
     /// The mode to return to when a full-screen board closes.
     @ObservationIgnored private var modeBeforeBoard: AnnotationMode?
+    /// The last time `clear()` emptied other displays than the active one.
+    private var clearedDisplays: ClearedDisplays?
 
     init(services: AppServices) {
         self.services = services
@@ -58,6 +60,18 @@ final class AnnotationCoordinator: FeatureCoordinator {
             name: NSApplication.didChangeScreenParametersNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidHide),
+            name: NSApplication.didHideNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(appDidUnhide),
+            name: NSApplication.didUnhideNotification,
+            object: nil
+        )
         // Whoever changes the mode, the windows follow.
         observeChanges(of: self) {
             _ = $0.mode
@@ -72,6 +86,8 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     func prepareToQuit() async -> Bool {
         whiteboard.controller.commitText()
+        // Another feature may ask something before the app quits.
+        uncoverWindows()
         await store.finish()
         return true
     }
@@ -88,8 +104,30 @@ final class AnnotationCoordinator: FeatureCoordinator {
     func toggleDrawPointer() { setMode(mode == .draw ? .pointer : .draw) }
 
     func setMode(_ mode: AnnotationMode) {
+        if mode == .draw { unhideApp() }
         services.state.setAnnotationMode(mode)
         applyMode()
+    }
+
+    /// Makes room for a dialog or an ordinary window: ends draw mode, in which the overlay catches every click, and
+    /// hides a full-screen whiteboard, which would cover the window. Drawings and board pages are kept.
+    func uncoverWindows() {
+        if whiteboard.isFullScreen {
+            if modeBeforeBoard == .draw { modeBeforeBoard = .pointer }
+            hideWhiteboard()
+        }
+        if mode == .draw { setMode(.pointer) }
+    }
+
+    /// Hiding the app takes the overlay away, so this is no longer draw mode, and the next shortcut starts it again.
+    @objc private func appDidHide() {
+        if mode == .draw { setMode(.pointer) }
+    }
+
+    @objc private func appDidUnhide() { applyMode() }
+
+    private func unhideApp() {
+        if NSApplication.shared.isHidden { NSApplication.shared.unhideWithoutActivation() }
     }
 
     /// Brings every window in line with the mode.
@@ -114,7 +152,8 @@ final class AnnotationCoordinator: FeatureCoordinator {
                 panel.acceptsKey = mode == .draw
                 // Set in both cases: left unset, macOS lets clicks on transparent pixels through.
                 panel.ignoresMouseEvents = mode == .pointer
-                panel.orderFrontRegardless()
+                // It would show up although the app is hidden. When that ends, this runs again.
+                if !NSApplication.shared.isHidden { panel.orderFrontRegardless() }
             } else {
                 surface.panel?.orderOut(nil)
             }
@@ -177,6 +216,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         let panel = CanvasPanel(covering: display.frame, level: .drawingOverlay)
         panel.title = "Drawing overlay"
         panel.onMouseDown = { [weak self, weak surface] in if let surface { self?.activate(surface.controller) } }
+        panel.onUndo = { [weak self] in self?.stepClearedDisplays(isRedo: $0) ?? false }
         let canvas = CanvasLayerView(controller: surface.controller)
         canvas.onAction = { [weak self] action in if action == .exit { self?.setMode(.idle) } }
         panel.contentView = canvas
@@ -201,15 +241,18 @@ final class AnnotationCoordinator: FeatureCoordinator {
         }
     }
 
-    var canUndo: Bool { activeController.map { $0.document.canUndo || $0.textSession != nil } ?? false }
-    var canRedo: Bool { activeController?.document.canRedo ?? false }
+    var canUndo: Bool {
+        canStepClearedDisplays(isRedo: false)
+            || activeController.map { $0.document.canUndo || $0.textSession != nil } ?? false
+    }
+    var canRedo: Bool { canStepClearedDisplays(isRedo: true) || activeController?.document.canRedo ?? false }
     /// Whether there is anything on any visible kind of canvas.
     var canClear: Bool {
         let controllers = whiteboard.isVisible ? [whiteboard.controller] : surfaces.values.map(\.controller)
         return controllers.contains { !$0.document.canvas.figures.isEmpty || $0.textSession != nil }
     }
-    func undo() { activeController?.undo() }
-    func redo() { activeController?.redo() }
+    func undo() { if !stepClearedDisplays(isRedo: false) { activeController?.undo() } }
+    func redo() { if !stepClearedDisplays(isRedo: true) { activeController?.redo() } }
 
     /// Clears the canvas used last. If that is a display without drawings, clears the other displays, since the teacher
     /// sees drawings and wants them gone.
@@ -218,7 +261,40 @@ final class AnnotationCoordinator: FeatureCoordinator {
         let isEmpty = activeController.document.canvas.figures.isEmpty && activeController.textSession == nil
         activeController.clear()
         guard isEmpty, !whiteboard.isVisible else { return }
+        let before = revisions
         for surface in surfaces.values { surface.controller.clear() }
+        let after = revisions
+        let cleared = surfaces.filter { before[$0.key] != after[$0.key] }.map(\.value.controller)
+        if !cleared.isEmpty { clearedDisplays = ClearedDisplays(controllers: cleared, revisions: after) }
+    }
+
+    /// Canvases emptied by one `clear()`. One undo brings all of them back, as long as no display was drawn on since.
+    private struct ClearedDisplays {
+        var controllers: [ToolController]
+        /// Of every display, after the clearing or its latest undo or redo.
+        var revisions: [String: Int]
+        var isUndone = false
+    }
+
+    private var revisions: [String: Int] { surfaces.mapValues { $0.controller.document.revision } }
+
+    private func canStepClearedDisplays(isRedo: Bool) -> Bool {
+        guard let clearedDisplays, let activeController, activeController !== whiteboard.controller else {
+            return false
+        }
+        return clearedDisplays.isUndone == isRedo && activeController.textSession == nil
+            && clearedDisplays.revisions == revisions
+    }
+
+    /// Undoes or redoes the clearing of several displays. False if that was not the last thing that happened.
+    private func stepClearedDisplays(isRedo: Bool) -> Bool {
+        guard canStepClearedDisplays(isRedo: isRedo), let controllers = clearedDisplays?.controllers else {
+            return false
+        }
+        for controller in controllers { if isRedo { controller.redo() } else { controller.undo() } }
+        clearedDisplays?.revisions = revisions
+        clearedDisplays?.isUndone = !isRedo
+        return true
     }
 
     // MARK: Tools
@@ -261,6 +337,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     private func showWhiteboard() {
         guard let display = Display.underPointer else { return }
+        unhideApp()
         let isWindowed = services.settings.whiteboardIsWindowed
         whiteboard.show(isWindowed ? .window : .fullScreen(displayID: display.id), on: display)
         activate(whiteboard.controller)

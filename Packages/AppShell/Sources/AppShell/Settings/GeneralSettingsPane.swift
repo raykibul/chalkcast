@@ -76,9 +76,13 @@ private struct LibraryFolderRow: View {
     var body: some View {
         let folder = services.configuration.libraryFolder ?? services.settings.libraryFolder
         LabeledContent {
-            Button("Choose…", action: choose)
-                // A test run always uses its own folder.
-                .disabled(services.configuration.libraryFolder != nil)
+            Button("Choose…") {
+                LibraryFolderPanel.show(services, on: NSApp.keyWindow) { isWritable in
+                    problem = isWritable ? nil : "Chalkcast cannot save files in that folder"
+                }
+            }
+            // A test run always uses its own folder.
+            .disabled(services.configuration.libraryFolder != nil)
         } label: {
             Text("Library folder")
             Text((folder.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)
@@ -88,22 +92,33 @@ private struct LibraryFolderRow: View {
             if let problem { Text(problem).foregroundStyle(.red) }
         }
     }
+}
 
-    private func choose() {
+@MainActor
+enum LibraryFolderPanel {
+    /// Asks for a folder in a sheet. Without a window it is a panel of its own, which does not block the app either.
+    static func show(_ services: AppServices, on window: NSWindow?, then: @escaping (_ isWritable: Bool) -> Void) {
+        services.annotation.uncoverWindows()
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         panel.prompt = "Choose"
         panel.message = "New recordings are saved in this folder. Earlier ones stay where they are."
-        panel.directoryURL = services.settings.libraryFolder
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        if FileManager.default.isWritableFile(atPath: folder.path(percentEncoded: false)) {
-            services.settings.libraryFolder = folder
-            problem = nil
-        } else {
-            problem = "Chalkcast cannot save files in that folder"
+        panel.directoryURL = services.configuration.libraryFolder ?? services.settings.libraryFolder
+        let finish = { (response: NSApplication.ModalResponse) in
+            services.captureExclusions.remove(panel)
+            guard response == .OK, let folder = panel.url else { return }
+            let isWritable = FileManager.default.isWritableFile(atPath: folder.path(percentEncoded: false))
+            if isWritable { services.settings.libraryFolder = folder }
+            then(isWritable)
         }
+        if let window {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+        services.captureExclusions.add(panel)
     }
 }
 

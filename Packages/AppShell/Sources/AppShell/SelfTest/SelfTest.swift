@@ -6,7 +6,8 @@ import SwiftUI
 @MainActor
 final class SelfTest {
     let report: SelfTestReport
-    fileprivate(set) var feature = ""
+    /// Each has its own time limit.
+    fileprivate(set) var feature = "" { didSet { report.limit(feature, to: 120) } }
 
     private let capturesScreen: Bool
 
@@ -193,7 +194,7 @@ final class SelfTestRunner: FeatureCoordinator {
     }
 
     func start() {
-        test.report.startWatchdog(after: 180)
+        test.feature = "Launch"
         Task {
             for feature in services.features where feature !== self {
                 test.feature = "\(type(of: feature))".replacing("Coordinator", with: "").replacing(
@@ -208,6 +209,7 @@ final class SelfTestRunner: FeatureCoordinator {
             }
             test.feature = "Quit"
             isFinished = true
+            services.annotation.setMode(.draw)
             // From a task, which is where calling `terminate` directly would hang.
             services.quit()
             await test.check("a refusal keeps the app running") { quitPreparations == 1 }
@@ -221,6 +223,9 @@ final class SelfTestRunner: FeatureCoordinator {
     func prepareToQuit() async -> Bool {
         guard isFinished else { return true }
         quitPreparations += 1
+        if quitPreparations == 1 {
+            test.check("draw mode ends before features ask anything", services.annotation.mode != .draw)
+        }
         if quitPreparations == 1 { return false }
         try? await Task.sleep(for: .seconds(1))
         hasFinishedPreparing = true
