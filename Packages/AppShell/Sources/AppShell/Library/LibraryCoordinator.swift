@@ -199,7 +199,9 @@ final class LibraryCoordinator: FeatureCoordinator {
         review.hosted.didClose = { [weak self] in
             self?.reviews[id] = nil
             model.close()
+            if self?.reviews.isEmpty == true { self?.services.camera.comeBack() }
         }
+        if !services.recording.isRecording { services.camera.stepAside() }
         review.hosted.show()
     }
 
@@ -251,8 +253,8 @@ final class LibraryCoordinator: FeatureCoordinator {
         let anyway = Prompt.Choice(title: "\(purpose.verb) Anyway")
         let choice = await prompt.ask(
             isSingle
-                ? "“\(first.title)” has separate microphone and system sound"
-                : "\(count) of these recordings have separate microphone and system sound",
+                ? "“\(first.title)” has separate sound from the microphone and the Mac"
+                : "\(count) of these recordings have separate sound from the microphone and the Mac",
             "Many players only play the first of the two. "
                 + (isSingle
                     ? "An exported copy has both mixed together."

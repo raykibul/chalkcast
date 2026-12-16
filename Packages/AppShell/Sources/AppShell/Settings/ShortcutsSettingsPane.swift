@@ -13,8 +13,16 @@ struct ShortcutsSettingsPane: View {
         ("Thinner, thicker line", "[  ]"),
         ("Undo, redo", "⌘Z, ⇧⌘Z"),
         ("Previous, next whiteboard page", "←  →"),
-        ("Stop drawing", "Esc"),
     ]
+
+    /// Two ways to stop, which differ in what happens to the drawings.
+    private var stoppingKeys: [(String, String)] {
+        let toggle = services.hotkeys.shortcutDescription(for: .toggleDraw)
+        return [
+            ("Stop and keep drawings", [toggle, "⌘Q"].compactMap(\.self).joined(separator: ", ")),
+            ("Stop and hide drawings", "Esc"),
+        ]
+    }
 
     var body: some View {
         let hotkeys = services.hotkeys
@@ -33,7 +41,7 @@ struct ShortcutsSettingsPane: View {
                 }
             }
             Section("While Drawing") {
-                ForEach(Self.drawingKeys, id: \.0) { action, key in LabeledContent(action, value: key) }
+                ForEach(Self.drawingKeys + stoppingKeys, id: \.0) { action, key in LabeledContent(action, value: key) }
             }
         }
         .onAppear { hotkeys.refreshSystemShortcuts() }

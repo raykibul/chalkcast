@@ -10,6 +10,10 @@ import Testing
         var terminations = 0
         var replies: [Bool] = []
         var isReady = true
+        var mayQuit = false
+        var questions = 0
+        var isLoggingOut = false
+        var terminate: @MainActor () -> Void = {}
     }
 
     private func wait(until condition: () -> Bool) async {
@@ -64,6 +68,71 @@ import Testing
         await wait { !log.replies.isEmpty }
         #expect(log.terminations == 0)
         #expect(log.preparations == 1)
+    }
+
+    @Test func aQuestionHoldsNothingUpAndLoggingOutIsNotAsked() async {
+        let log = Log()
+        let controller = QuitController(
+            mayStart: {
+                log.questions += 1
+                return log.mayQuit
+            },
+            isSystemGoingDown: { log.isLoggingOut },
+            prepare: {
+                log.preparations += 1
+                return log.isReady
+            },
+            terminate: { log.terminate() }
+        )
+        log.terminate = { [unowned controller] in _ = controller.shouldTerminate { log.replies.append($0) } }
+        controller.quit(reopening: true)
+        #expect(controller.reopens)
+        await wait { log.questions == 1 }
+        #expect(log.preparations == 0 && log.replies.isEmpty)
+        // The answer "Quit and Reopen" was cancelled, so a later plain quit must not reopen.
+        controller.quit()
+        #expect(!controller.reopens)
+        await wait { log.questions == 2 }
+
+        log.isLoggingOut = true
+        controller.quit(reopening: true)
+        await wait { log.replies == [true] }
+        #expect(log.questions == 2 && !controller.reopens)
+
+        // And from the Dock, which does not go through `quit`.
+        let other = QuitController(mayStart: { log.mayQuit }, isSystemGoingDown: { false }, prepare: { true })
+        #expect(other.shouldTerminate { _ in } == .terminateCancel)
+        log.mayQuit = true
+        #expect(other.shouldTerminate { _ in } == .terminateLater)
+    }
+
+    @Test func aRefusedQuitForgetsToReopen() async {
+        let log = Log()
+        let controller = makeController(log)
+        log.isReady = false
+        controller.quit(reopening: true)
+        await wait { log.replies == [false] }
+        #expect(!controller.reopens)
+    }
+
+    @Test(arguments: [
+        (Int(kAELogOut), QuitReason.logOut), (Int(kAEReallyLogOut), .logOut), (Int(kAERestart), .restart),
+        (Int(kAEShowRestartDialog), .restart), (Int(kAEShutDown), .shutDown), (Int(kAEShowShutdownDialog), .shutDown),
+        (Int(kAEQuitAll), nil),
+    ])
+    func theReasonToQuitIsRead(code: Int, reason: QuitReason?) {
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEQuitApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        #expect(QuitReason(event) == nil)
+        event.setAttribute(NSAppleEventDescriptor(typeCode: OSType(code)), forKeyword: AEKeyword(kAEQuitReason))
+        #expect(QuitReason(event) == reason)
+        event.setAttribute(NSAppleEventDescriptor(enumCode: OSType(code)), forKeyword: AEKeyword(kAEQuitReason))
+        #expect(QuitReason(event) == reason)
     }
 
     @Test func quittingAgainRemindsOfAnOpenQuestion() async {

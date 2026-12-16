@@ -19,6 +19,9 @@ struct RecordingEnvironment {
     var displays: @MainActor () -> [RecordableDisplay] = RecordableDisplay.connected
     /// Connected microphones; listing them does not switch any on.
     var microphones: @Sendable () -> [Microphone]
+    /// The level of a microphone, or of the system default for nil, while nothing is recorded. The microphone is on as
+    /// long as somebody listens.
+    var microphoneLevels: @MainActor (String?) -> AsyncStream<AudioLevel> = { _ in MicrophoneLevels.synthetic() }
     /// Whether the microphone may be recorded at all. False only when a sandbox records the real screen.
     var allowsMicrophone = true
     var freeBytes: @Sendable (URL) throws -> Int64 = { try DiskSpaceMonitor.freeBytes(at: $0) }
@@ -39,6 +42,10 @@ struct RecordingEnvironment {
                 makeSource: { ScreenCaptureSource() },
                 catalog: ScreenTargetCatalog(),
                 microphones: { isSandboxed ? [] : Microphone.connected() },
+                microphoneLevels: {
+                    configuration.usesRealCameraAndMicrophone
+                        ? MicrophoneLevels.live(of: $0) : MicrophoneLevels.synthetic()
+                },
                 allowsMicrophone: configuration.usesRealCameraAndMicrophone,
                 takePicture: { try await Screenshotter.capture($0, visibleWindowIDs: $1) },
                 pasteboard: pasteboard

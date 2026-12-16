@@ -6,8 +6,10 @@ struct AnnotationMenuSection: View {
 
     var body: some View {
         let annotation = services.annotation
-        Button(annotation.mode == .draw ? "Stop Drawing" : "Draw on Screen") { annotation.toggleDrawPointer() }
-            .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleDraw))
+        Button(annotation.mode == .draw ? "Stop and Keep Drawings" : "Draw on Screen") {
+            annotation.toggleDrawPointer()
+        }
+        .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleDraw))
         Button(annotation.whiteboard.isVisible ? "Hide Whiteboard" : "Show Whiteboard") {
             annotation.toggleWhiteboard()
         }
@@ -18,7 +20,7 @@ struct AnnotationMenuSection: View {
         if annotation.mode == .idle {
             Button("Show Drawings") { annotation.setMode(.pointer) }
         } else {
-            Button("Hide Drawings") { annotation.setMode(.idle) }
+            Button(annotation.mode == .draw ? "Stop and Hide Drawings" : "Hide Drawings") { annotation.setMode(.idle) }
         }
         Button(services.settings.showsControlBar ? "Hide Control Bar" : "Show Control Bar") {
             services.settings.showsControlBar.toggle()

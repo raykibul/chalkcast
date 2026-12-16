@@ -28,7 +28,6 @@ final class OnboardingController: FeatureCoordinator {
     @ObservationIgnored private(set) var window: NSWindow?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var closeObserver: (any NSObjectProtocol)?
-    @ObservationIgnored private var reopensAfterQuitting = false
     /// Can be gone while macOS still asks for a permission.
     @ObservationIgnored private(set) weak var services: AppServices?
     @ObservationIgnored let permissions: PermissionsManager
@@ -53,7 +52,7 @@ final class OnboardingController: FeatureCoordinator {
 
     func stop() {
         watching?.cancel()
-        guard reopensAfterQuitting else { return }
+        guard services?.quitController.reopens == true else { return }
         do { try Relauncher.schedule() } catch { log.error("Could not arrange to reopen the app") }
     }
 
@@ -116,7 +115,7 @@ final class OnboardingController: FeatureCoordinator {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
         window = nil
-        if !reopensAfterQuitting { settings.hasCompletedOnboarding = true }
+        if services?.quitController.reopens != true { settings.hasCompletedOnboarding = true }
     }
 
     func finish() { window?.close() }
@@ -146,9 +145,6 @@ final class OnboardingController: FeatureCoordinator {
         if after != .granted, before == .denied { permissions.openSystemSettings(for: permission) }
     }
 
-    /// Saves a running recording, quits, and opens the app again.
-    func quitAndReopen() {
-        reopensAfterQuitting = true
-        services?.quit()
-    }
+    /// Quits, after asking about a running recording, and opens the app again.
+    func quitAndReopen() { services?.quit(reopening: true) }
 }

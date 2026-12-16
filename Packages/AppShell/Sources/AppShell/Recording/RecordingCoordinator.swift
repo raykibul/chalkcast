@@ -79,6 +79,19 @@ final class RecordingCoordinator: FeatureCoordinator {
     /// What is left to do if the app keeps running after all.
     @ObservationIgnored private var postponed: [@MainActor () -> Void] = []
     @ObservationIgnored private var hasAnnouncedTimeLimit = false
+    /// Quits, and opens the app again if told so. Tests replace it.
+    @ObservationIgnored var quit: @MainActor (Bool) -> Void
+    /// The teacher chose "Stop and Save" when asked about quitting.
+    @ObservationIgnored private var mayStopToQuit = false
+    /// What viewers see, from the start of a recording to its end.
+    private(set) var recordedArea: RecordedArea?
+    /// The recorded window is minimized or on another desktop.
+    @ObservationIgnored private var isWindowHidden = false
+    /// What the running recording uses.
+    @ObservationIgnored private var usedMicrophone = MicrophoneChoice.none
+    @ObservationIgnored private var microphoneChange: Task<Void, Never>?
+    /// Whether the camera bubble has room in it.
+    private var bubbleFits = true
     /// Where the last recording went, for the self-test.
     @ObservationIgnored private(set) var lastRecording: FinishedRecording?
 
@@ -92,6 +105,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         configuration = services.configuration
         recordedWindows = services.recordedWindows
         openForReview = { [weak services] in services?.library.recordingFinished(at: $0) }
+        quit = { [weak services] in services?.quit(reopening: $0) }
         self.environment = environment
         targets = RecordingTargets(
             settings: services.settings,
@@ -119,6 +133,8 @@ final class RecordingCoordinator: FeatureCoordinator {
         services?.hotkeys.setHandler(for: .toggleRecording) { [weak self] in self?.toggle() }
         services?.hotkeys.setHandler(for: .togglePause) { [weak self] in self?.togglePause() }
         followRecordedWindows()
+        followMicrophoneSetting()
+        followBubble()
         tasks = [
             Task { [weak self, list = environment.microphones] in
                 self?.microphones = await Task.detached { list() }.value
@@ -159,6 +175,28 @@ final class RecordingCoordinator: FeatureCoordinator {
         dialog.close()
     }
 
+    /// Asks first while recording. "Stop and Save" quits again. Nothing waits for the answer.
+    func mayQuit() -> Bool {
+        guard isRecording, !mayStopToQuit else { return true }
+        let reopens = services?.quitController.reopens ?? false
+        dialog.show(
+            RecordingDialog(
+                symbol: "record.circle",
+                title: "You are still recording",
+                message: "Chalkcast can save the \(Self.spokenDuration(elapsedSeconds)) recorded so far and then quit.",
+                buttons: [
+                    .init(title: "Keep Recording", role: .cancel),
+                    .init(title: "Stop and Save", role: .preferred) { [weak self] in
+                        self?.mayStopToQuit = true
+                        self?.quit(reopens)
+                    },
+                ]
+            ),
+            on: currentDisplay
+        )
+        return false
+    }
+
     /// Saves a running recording. Never refuses: what can't be saved now is offered for recovery at the next launch.
     func prepareToQuit() async -> Bool {
         isQuitting = true
@@ -174,6 +212,7 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     func quitWasRefused() {
         isQuitting = false
+        mayStopToQuit = false
         let actions = postponed
         postponed = []
         for action in actions { action() }
@@ -210,6 +249,8 @@ final class RecordingCoordinator: FeatureCoordinator {
         notices.removeAll()
         problems = []
         startFailure = nil
+        // Turned off only to show the last recording.
+        services?.camera.comeBack()
         startTask = Task {
             _ = try? await unlessCancelled { await self.discardTask?.value }
             let next = await attempt(withoutMicrophone: withoutMicrophone)
@@ -241,6 +282,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
 
         notices.displayUUID = target.display.uuid
+        setRecordedArea(RecordedArea(target))
         let folder = folder
         let session = RecordingSession(
             configuration: RecordingConfiguration(
@@ -259,6 +301,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         let run = Run(session: session, target: target, folder: folder)
         self.run = run
         recordsMicrophone = wantsMicrophone
+        usedMicrophone = settings.microphoneChoice
         elapsedSeconds = 0
         hasAnnouncedTimeLimit = false
         meter.reset()
@@ -272,7 +315,7 @@ final class RecordingCoordinator: FeatureCoordinator {
             let seconds = settings.countdown.rawValue
             if seconds > 0 {
                 state.transitionRecording(to: .countdown)
-                if case .region = target.capture { regionFrame.show(around: target.area) }
+                showRegionFrame()
                 _ = await countdown.run(
                     seconds: seconds,
                     target: target,
@@ -287,6 +330,7 @@ final class RecordingCoordinator: FeatureCoordinator {
             let failure = startFailure ?? error
             self.run = nil
             regionFrame.hide()
+            setRecordedArea(nil)
             // In the background: a capture that hangs while starting would hold up the next start. The session stops it
             // whenever it answers.
             discardTask = Task { await session.cancel() }
@@ -418,6 +462,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         case .duration(let seconds):
             if Int(seconds) != elapsedSeconds { elapsedSeconds = Int(seconds) }
             checkTimeLimit(at: seconds)
+        case .window(let place): windowMoved(to: place)
         case .warning(.microphoneSilent): add(.microphoneSilent)
         case .warning(.microphoneSignalReturned): clear(.microphoneSilent)
         case .warning(.microphoneLost(let switched)):
@@ -429,12 +474,16 @@ final class RecordingCoordinator: FeatureCoordinator {
             case .preparing, .countdown:
                 startFailure = error
                 startTask?.cancel()
-            case .notRecording, .finalizing: break
+            // The end of the video is fixed now, so what was drawn may go.
+            case .finalizing: services?.annotation.putAway()
+            case .notRecording: break
             }
         }
     }
 
     private func monitor(_ run: Run) {
+        if isWindowHidden { add(.windowHidden) }
+        changeMicrophone()
         let disk = DiskSpaceMonitor(freeBytes: environment.freeBytes)
         let interval = environment.diskCheckInterval
         monitors = [
@@ -460,9 +509,7 @@ final class RecordingCoordinator: FeatureCoordinator {
                 }
             },
         ]
-        if case .region = run.target.capture { regionFrame.show(around: run.target.area) }
-        // The rings are windows of their own, so a recording of a single window can't show them.
-        if case .window = run.target.capture { return }
+        showRegionFrame()
         clicks.start { [weak self] in
             guard let self else { return false }
             return phase == .recording && settings.highlightsClicks
@@ -558,6 +605,97 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
     }
 
+    // MARK: What viewers see
+
+    /// Brings bubble and whiteboard into the video, and lets them go back for nil.
+    private func setRecordedArea(_ area: RecordedArea?) {
+        if area == nil { isWindowHidden = false }
+        guard area != recordedArea else { return }
+        recordedArea = area
+        services?.annotation.setRecordedArea(area)
+        bubbleFits = services?.camera.bubble.stay(in: area) ?? true
+        if area != nil, regionFrame.panel.isVisible || isRecording { showRegionFrame() }
+    }
+
+    /// Around a window, too, since only what is drawn on it is in the video.
+    private func showRegionFrame() {
+        if let recordedArea, !recordedArea.isWholeDisplay, !isWindowHidden {
+            regionFrame.show(around: recordedArea.frame)
+        } else {
+            regionFrame.hide()
+        }
+    }
+
+    private func windowMoved(to place: WindowPlace) {
+        guard let run, case .window(let id) = run.target.capture else { return }
+        isWindowHidden = !place.isVisible
+        guard place.isVisible else {
+            regionFrame.hide()
+            return add(.windowHidden)
+        }
+        clear(.windowHidden)
+        let window = RecordableWindow(
+            id: id,
+            title: "",
+            applicationName: "",
+            bundleIdentifier: "",
+            frame: place.frame
+        )
+        guard let target = targets.target(for: window) else { return }
+        setRecordedArea(RecordedArea(target))
+        if isRecording { showRegionFrame() }
+        if notices.displayUUID != target.display.uuid {
+            notices.displayUUID = target.display.uuid
+            notices.update()
+        }
+    }
+
+    /// Tells the teacher when the camera is on but can't be in the video.
+    private func followBubble() {
+        observeChanges(of: self) {
+            _ = ($0.phase, $0.bubbleFits, $0.services?.camera.isOn)
+        } then: {
+            if !$0.bubbleFits, $0.services?.camera.isOn == true {
+                $0.add(.cameraNotInVideo)
+            } else {
+                $0.clear(.cameraNotInVideo)
+            }
+        }
+    }
+
+    // MARK: Microphone
+
+    private func followMicrophoneSetting() {
+        observeChanges(of: self) {
+            _ = $0.settings.microphoneChoice
+        } then: {
+            $0.changeMicrophone()
+        }
+    }
+
+    /// Switches a running recording to the microphone in the settings. One change at a time, ending with the latest. A
+    /// recording that began without a microphone stays without.
+    private func changeMicrophone() {
+        guard isRecording, recordsMicrophone, microphoneChange == nil else { return }
+        microphoneChange = Task {
+            while let session = run?.session, isRecording, usedMicrophone != settings.microphoneChoice {
+                let choice = settings.microphoneChoice
+                usedMicrophone = choice
+                await session.setMicrophoneMuted(choice == .none)
+                guard choice != .none else { continue }
+                do {
+                    try await session.useMicrophone(settings.microphoneID)
+                    clear(.microphoneLost(switchedToDefault: true))
+                    clear(.microphoneNotChanged)
+                } catch {
+                    log.error("Could not change the microphone, code \((error as NSError).code)")
+                    add(.microphoneNotChanged)
+                }
+            }
+            microphoneChange = nil
+        }
+    }
+
     // MARK: Pausing, discarding
 
     /// ⌥⌘P.
@@ -576,7 +714,7 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// The display being recorded, as it is now; nil when it is gone.
     private var currentDisplay: RecordableDisplay? {
-        targets.displays.first { $0.uuid == run?.target.display.uuid }
+        targets.displays.first { $0.uuid == recordedArea?.displayUUID }
     }
 
     func confirmDiscard() {
@@ -616,13 +754,15 @@ final class RecordingCoordinator: FeatureCoordinator {
     private func restart() {
         guard isRecording else { return }
         let hadMicrophone = recordsMicrophone
-        discard()
+        discard(keepsDrawings: true)
         startRecording(withoutMicrophone: !hadMicrophone)
     }
 
-    private func discard() {
+    private func discard(keepsDrawings: Bool = false) {
         guard isRecording, let session = run?.session else { return }
         endMonitoring()
+        if !keepsDrawings { services?.annotation.putAway() }
+        setRecordedArea(nil)
         run = nil
         state.transitionRecording(to: .notRecording)
         discardTask = Task { await session.cancel() }
@@ -643,6 +783,8 @@ final class RecordingCoordinator: FeatureCoordinator {
             do { result = .success(try await run.session.stop()) } catch { result = .failure(error) }
             self.run = nil
             finishTask = nil
+            services?.annotation.putAway()
+            setRecordedArea(nil)
             state.transitionRecording(to: .notRecording)
             if case .success(let recording) = result { lastRecording = recording }
             unlessQuitting { self.finished(result, reason: reason, run: run) }

@@ -214,6 +214,24 @@ private func line(_ y: CGFloat = 0) -> AddFigures {
         #expect(annotation.mode == .idle)
     }
 
+    @Test func quittingWhileDrawingOnlyStopsDrawing() {
+        annotation.displaysChanged(to: [left])
+        services.state.setAnnotationMode(.draw)
+        #expect(annotation.leaveDrawMode())
+        #expect(annotation.mode == .pointer)
+        #expect(!annotation.leaveDrawMode(), "then ⌘Q is for the app being taught")
+    }
+
+    @Test func puttingAwayKeepsTheDrawings() throws {
+        annotation.displaysChanged(to: [left])
+        let document = try #require(annotation.surfaces["left"]).controller.document
+        document.perform(line())
+        services.state.setAnnotationMode(.pointer)
+        annotation.putAway()
+        #expect(annotation.mode == .idle)
+        #expect(document.canvas.figures.count == 1)
+    }
+
     @Test func aSavedWindowFrameIsUsedOnlyWhileReachable() {
         let saved = CGRect(x: 900, y: 100, width: 500, height: 400)
         let frame = { (displays: [Display]) in

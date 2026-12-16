@@ -39,7 +39,7 @@ struct RecordingMenuSection: View {
         let isPaused = services.state.recordingPhase == .paused
         Button("Stop and Save") { recording.stopRecording() }
             .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleRecording))
-        Button(isPaused ? "Continue Recording" : "Pause") { recording.togglePause() }
+        Button(isPaused ? "Resume" : "Pause") { recording.togglePause() }
             .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .togglePause))
         Button("Take Screenshot") { recording.takeScreenshot() }
         Divider()

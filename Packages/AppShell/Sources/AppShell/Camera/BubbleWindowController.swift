@@ -12,7 +12,11 @@ struct BubbleDisplay: Equatable {
         NSScreen.screens.map { screen in
             BubbleDisplay(
                 uuid: screen.displayUUID,
-                screen: .init(frame: screen.frame, visibleFrame: screen.visibleFrame)
+                screen: .init(
+                    frame: screen.frame,
+                    visibleFrame: screen.visibleFrame,
+                    reservedBottom: ControlBarController.reservedHeight
+                )
             )
         }
     }
@@ -40,12 +44,17 @@ final class BubbleWindowController {
     private var frame = CGRect(x: 0, y: 0, width: 220, height: 220)
 
     private let settings: SettingsStore
-    private let displays: @MainActor () -> [BubbleDisplay]
+    private let connectedDisplays: @MainActor () -> [BubbleDisplay]
+    /// While recording, the recorded area. The bubble treats it as the only display, so it can't leave the video.
+    private var stage: BubbleDisplay?
+    /// Where the bubble was left in a recorded area. Kept apart, so that it goes back to its old place afterwards.
+    private var stagePlacements: [BubblePlacement]?
     private let orderFront: @MainActor (NSWindow) -> Void
     private let content: BubbleContentView
     private var interaction: Interaction?
     private var cursorIsChanged = false
     private lazy var pointer = PointerWatcher { [weak self] in self?.pointerMoved(to: $0) }
+    private let notifications: NotificationCenter
     private var screenObserver: (any NSObjectProtocol)?
     /// What the current frame was made from, to tell the teacher's changes of the settings from our own.
     private var applied: SizeChoice
@@ -55,10 +64,12 @@ final class BubbleWindowController {
         settings: SettingsStore,
         recordedWindows: RecordedWindows,
         displays: @escaping @MainActor () -> [BubbleDisplay],
-        orderFront: @escaping @MainActor (NSWindow) -> Void
+        orderFront: @escaping @MainActor (NSWindow) -> Void,
+        notifications: NotificationCenter = .default
     ) {
         self.settings = settings
-        self.displays = displays
+        self.notifications = notifications
+        connectedDisplays = displays
         self.orderFront = orderFront
         applied = SizeChoice(size: settings.bubbleSize, customHeight: settings.bubbleCustomHeight)
         geometry = BubbleGeometry(shape: settings.value(\.bubbleShape, default: .circle))
@@ -87,7 +98,7 @@ final class BubbleWindowController {
         content.controller = self
 
         observeChanges(of: self) { $0.settingsChanged() }
-        screenObserver = NotificationCenter.default.addObserver(
+        screenObserver = notifications.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main
@@ -98,7 +109,7 @@ final class BubbleWindowController {
 
     isolated deinit {
         pointer.stop()
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        if let screenObserver { notifications.removeObserver(screenObserver) }
         panel.close()
     }
 
@@ -106,6 +117,7 @@ final class BubbleWindowController {
 
     func show(_ pipeline: CameraPipeline) {
         guard !isShown else { return }
+        settingsChanged()
         isShown = true
         place()
         picture.connect(to: pipeline)
@@ -137,6 +149,64 @@ final class BubbleWindowController {
 
     // MARK: Place and size
 
+    private func displays() -> [BubbleDisplay] { stage.map { [$0] } ?? connectedDisplays() }
+
+    /// Latest first.
+    private var placements: [BubblePlacement] {
+        get { stagePlacements ?? settings.bubblePlacements }
+        set { if stagePlacements == nil { settings.bubblePlacements = newValue } else { stagePlacements = newValue } }
+    }
+
+    /// Moves the bubble into the recorded area and keeps it there; nil lets it go back to where it was. Call it again
+    /// when the area moves. Returns false, and leaves the bubble alone, if the area is too small for it.
+    @discardableResult
+    func stay(in area: RecordedArea?) -> Bool {
+        settingsChanged()
+        guard let area, geometry.fits(in: area.visibleFrame) else {
+            leaveStage()
+            return area == nil
+        }
+        // The control bar is not over a window or region, or at least need not be.
+        let reserved = area.isWholeDisplay ? ControlBarController.reservedHeight : 0
+        let next = BubbleDisplay(
+            uuid: area.displayUUID,
+            screen: .init(frame: area.frame, visibleFrame: area.visibleFrame, reservedBottom: reserved)
+        )
+        guard next != stage else { return true }
+        let connected = connectedDisplays()
+        let isAtHome = area.isWholeDisplay && preferredDisplay(in: connected)?.uuid == area.displayUUID
+        if stage?.uuid != next.uuid || stagePlacements == nil, !isAtHome {
+            var placement =
+                placements.first
+                ?? BubblePlacement(center: .zero, corner: BubbleCorner.bottomRight.rawValue, size: settings.bubbleSize)
+            placement.displayUUID = next.uuid
+            stagePlacements = [placement]
+        }
+        stage = next
+        // A drag ends inside the new area by itself.
+        if isShown, interaction == nil { place() }
+        return true
+    }
+
+    private func leaveStage() {
+        guard stage != nil else { return }
+        stage = nil
+        if stagePlacements != nil {
+            stagePlacements = nil
+            keepSizeOfPlacement(SizeChoice(size: settings.bubbleSize, customHeight: settings.bubbleCustomHeight))
+        }
+        if isShown, interaction == nil { place() }
+    }
+
+    /// Gives the remembered place a size chosen meanwhile. Otherwise the bubble would come back in its old one.
+    private func keepSizeOfPlacement(_ choice: SizeChoice) {
+        guard let display = preferredDisplay(in: displays()),
+            let index = placements.firstIndex(where: { $0.displayUUID == display.uuid })
+        else { return }
+        placements[index].size = choice.size
+        placements[index].customHeight = choice.customHeight
+    }
+
     /// Where the bubble is, or would appear.
     var currentDisplay: BubbleDisplay? {
         let displays = displays()
@@ -148,14 +218,14 @@ final class BubbleWindowController {
 
     /// The display used last, or the one with the menu bar while that is not connected.
     private func preferredDisplay(in displays: [BubbleDisplay]) -> BubbleDisplay? {
-        let last = settings.bubblePlacements.first
+        let last = placements.first
         return displays.first { $0.uuid == last?.displayUUID } ?? displays.first
     }
 
     /// Puts the bubble where it was left on its display.
     private func place() {
         guard let display = preferredDisplay(in: displays()) else { return }
-        let saved = settings.bubblePlacements.first { $0.displayUUID == display.uuid }
+        let saved = placements.first { $0.displayUUID == display.uuid }
         if let saved { setSize(SizeChoice(size: saved.size, customHeight: saved.customHeight)) }
         let size = size(on: display.screen)
         let corner = saved.map { $0.corner.flatMap(BubbleCorner.init) } ?? .bottomRight
@@ -212,9 +282,11 @@ final class BubbleWindowController {
             size: applied.size,
             customHeight: applied.customHeight
         )
-        settings.bubblePlacements = [placement] + settings.bubblePlacements.filter { $0.displayUUID != display.uuid }
+        placements = [placement] + placements.filter { $0.displayUUID != display.uuid }
     }
 
+    /// Runs one turn after a change. Whatever goes back to the remembered size calls it first, since that would undo a
+    /// change which has not been seen yet.
     private func settingsChanged() {
         let shape = settings.value(\.bubbleShape, default: BubbleShape.circle)
         let choice = SizeChoice(size: settings.bubbleSize, customHeight: settings.bubbleCustomHeight)
@@ -225,13 +297,7 @@ final class BubbleWindowController {
         picture.shape = shape
         content.shape = shape
         guard isShown else {
-            // Otherwise the bubble would come back in its old size.
-            if sizeChanged, let display = preferredDisplay(in: displays()),
-                let index = settings.bubblePlacements.firstIndex(where: { $0.displayUUID == display.uuid })
-            {
-                settings.bubblePlacements[index].size = choice.size
-                settings.bubblePlacements[index].customHeight = choice.customHeight
-            }
+            if sizeChanged { keepSizeOfPlacement(choice) }
             return
         }
         guard let screen = currentDisplay?.screen else { return }
@@ -243,6 +309,7 @@ final class BubbleWindowController {
     /// Also called when only the Dock or the menu bar changed.
     private func displaysChanged() {
         guard isShown else { return }
+        settingsChanged()
         interaction = nil
         place()
     }
@@ -323,6 +390,11 @@ final class BubbleWindowController {
     }
 
     var showsOutline: Bool { content.showsOutline }
+
+    /// Off while a self-test pretends that the pointer is somewhere.
+    var followsPointer = true {
+        didSet { if followsPointer, isShown { pointer.start() } else { pointer.stop() } }
+    }
 
     private func restoreCursor() {
         guard cursorIsChanged else { return }

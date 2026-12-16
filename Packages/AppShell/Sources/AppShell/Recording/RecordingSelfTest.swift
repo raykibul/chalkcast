@@ -26,6 +26,8 @@ extension RecordingCoordinator {
         await testRegionSelector(test, showsPicker: !services.configuration.usesRealScreen)
         if services.configuration.usesRealScreen {
             try await testVisibility(test, services)
+            try await testWindow(test, services)
+            try await testDisplays(test, services)
         } else {
             try await testFlow(test, services)
         }
@@ -51,7 +53,7 @@ extension RecordingCoordinator {
         await test.snapshot(Self.bar(services), as: "bar-idle")
     }
 
-    private static func bar(_ services: AppServices) -> some View { ControlBarView(services: services).padding(8) }
+    static func bar(_ services: AppServices) -> some View { ControlBarView(services: services).padding(8) }
 
     private func testPicker(_ test: SelfTest, _ services: AppServices) async {
         services.annotation.toggleWhiteboard()
@@ -68,8 +70,14 @@ extension RecordingCoordinator {
                 await test.snapshot(view, as: "picker-\(tab.rawValue.lowercased())")
             }
         }
+        await test.check("the picker shows the microphone's level") { picker.isListening && picker.meter.loudness > 0 }
+        settings.microphoneChoice = .none
+        await test.check("not without a microphone") { !picker.isListening }
+        settings.microphoneChoice = .automatic
+        await test.check("and again with one") { picker.isListening }
         picker.close()
         test.check("picker closes", picker.panel == nil)
+        test.check("and stops listening", !picker.isListening && picker.meter.loudness == 0)
     }
 
     /// The selector covers the screen, so it is open for moments only, and closes itself whatever happens here.
@@ -118,7 +126,23 @@ extension RecordingCoordinator {
         await test.check("the canvas has the keyboard again") {
             services.annotation.surfaces.values.contains { $0.panel?.isKeyWindow == true }
         }
-        services.annotation.setMode(.idle)
+        if let canvas = services.annotation.surfaces.values.compactMap(\.panel).first(where: \.isKeyWindow) {
+            test.key("q", modifiers: .command, in: canvas)
+            test.check("⌘Q while drawing only ends drawing", services.annotation.mode == .pointer && isRecording)
+        } else {
+            test.skip("⌘Q while drawing only ends drawing", "no canvas had the keyboard")
+        }
+        services.quit()
+        await test.check("quitting asks first") { dialog.panel.isVisible && dialog.dialog?.symbol == "record.circle" }
+        if let view = dialog.panel.contentView { await test.snapshot(view, as: "quit") }
+        dialog.press("Keep Recording")
+        test.check("and the recording goes on", phase == .recording && !dialog.panel.isVisible)
+        services.camera.turnOn()
+        await test.check("the bubble is on", within: .seconds(10)) { services.camera.bubble.isShown }
+        await test.snapshot(
+            SettingsView.pane(RecordingSettingsPane(services: services)).frame(width: 560),
+            as: "settings-recording"
+        )
         await test.check("timer runs", within: .seconds(4)) { elapsedSeconds >= 2 }
         test.check("level arrives", meter.loudness > 0)
         await test.snapshot(Self.bar(services), as: "bar-recording")
@@ -144,11 +168,14 @@ extension RecordingCoordinator {
         stopRecording()
         await test.check("recording stops", within: .seconds(10)) { phase == .notRecording }
         guard let file = lastRecording else { return test.check("a file", false) }
+        await testRoomForReview(test, services)
         let tracks = try await AVURLAsset(url: file.url).load(.tracks)
         test.check("file has picture and sound", Set(tracks.map(\.mediaType)) == [.video, .audio])
         test.check("file is in the sandbox", file.url.path.hasPrefix(folder.path))
         test.check("no frames lost", file.statistics.framesDropped == 0, "\(file.statistics.framesDropped)")
         try await testReview(test, services, of: file)
+        await test.check("then the bubble comes back", within: .seconds(10)) { services.camera.bubble.isShown }
+        services.camera.turnOff()
         test.check("screenshot", await captureScreenshot() != nil)
         if let view = notices.panel.contentView { await test.snapshot(view, as: "screenshot-notice") }
         notices.removeAll()
@@ -156,7 +183,7 @@ extension RecordingCoordinator {
 
     /// Looks for a new recording in the library and its review window, then removes both, as the test of the library
     /// starts with an empty one.
-    private func testReview(
+    func testReview(
         _ test: SelfTest,
         _ services: AppServices,
         of file: FinishedRecording,
@@ -243,7 +270,8 @@ extension RecordingCoordinator {
         let (placements, size, height) = (
             settings.bubblePlacements, settings.bubbleSize, settings.bubbleCustomHeight
         )
-        let (center, screen) = (spot(190, 355), display.visibleFrame)
+        // Goes by the recorded area while recording.
+        let (center, screen) = (spot(190, 355), display.appKitRect(of: area))
         settings.bubblePlacements = [
             BubblePlacement(
                 displayUUID: display.uuid,
@@ -372,7 +400,7 @@ extension RecordingCoordinator {
     }
 
     /// Takes a picture that is not kept, with only the backdrop of all Chalkcast's windows.
-    private func isCovered(_ area: CGRect, on display: RecordableDisplay, by backdrop: NSWindow) async throws -> Bool {
+    func isCovered(_ area: CGRect, on display: RecordableDisplay, by backdrop: NSWindow) async throws -> Bool {
         for _ in 0..<10 {
             try await Task.sleep(for: .milliseconds(200))
             let target = CaptureTarget.region(display.id, area)
@@ -385,7 +413,7 @@ extension RecordingCoordinator {
         return false
     }
 
-    private static func backdrop(frame: CGRect) -> NSWindow {
+    static func backdrop(frame: CGRect) -> NSWindow {
         let level = NSWindow.Level(rawValue: NSWindow.Level.drawingOverlay.rawValue - 1)
         let panel = RecordingPanel(.clickThrough, title: "Self-Test", level: level)
         panel.contentView = colored(red: 0.5, green: 0.5, blue: 0.5)
@@ -393,7 +421,7 @@ extension RecordingCoordinator {
         return panel
     }
 
-    private static func colored(red: CGFloat, green: CGFloat, blue: CGFloat) -> NSView {
+    static func colored(red: CGFloat, green: CGFloat, blue: CGFloat) -> NSView {
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
@@ -470,7 +498,7 @@ private final class TestMenu {
 }
 
 /// Reads colors from the frames of a movie.
-private enum VideoProbe {
+enum VideoProbe {
     struct Color {
         var red: Double
         var green: Double

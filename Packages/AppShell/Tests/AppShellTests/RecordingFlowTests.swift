@@ -300,6 +300,102 @@ import Testing
         #expect(try setup.movies().count == 1)
     }
 
+    @Test func quittingAsksFirstWhileRecording() async throws {
+        let setup = try Setup()
+        var quits: [Bool] = []
+        setup.recording.quit = { quits.append($0) }
+        #expect(setup.recording.mayQuit(), "there is nothing to lose")
+        await setup.record()
+        #expect(!setup.recording.mayQuit())
+        setup.recording.dialog.press("Keep Recording")
+        #expect(setup.recording.phase == .recording && quits.isEmpty)
+        #expect(!setup.recording.mayQuit(), "asks every time")
+        setup.recording.dialog.press("Stop and Save")
+        #expect(quits == [false])
+        #expect(setup.recording.mayQuit())
+        #expect(await setup.recording.prepareToQuit())
+        #expect(try setup.movies().count == 1)
+    }
+
+    @Test func anotherMicrophoneIsUsedRightAway() async throws {
+        let setup = try Setup()
+        setup.recording.start()
+        await setup.record()
+        setup.services.settings.microphoneID = "usb"
+        await setup.wait { setup.sources.first?.microphoneID == "usb" }
+        #expect(setup.sources.first?.microphoneID == "usb")
+        setup.services.settings.recordsMicrophone = false
+        setup.services.settings.recordsMicrophone = true
+        setup.services.settings.microphoneID = "other"
+        await setup.wait { setup.sources.first?.microphoneID == "other" }
+        #expect(setup.sources.first?.microphoneID == "other", "the last choice wins")
+        #expect(setup.recording.problems.isEmpty)
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func aHiddenWindowIsReportedUntilItIsBack() async throws {
+        let setup = try Setup()
+        let recording = setup.recording
+        recording.targets.ownWindows = [
+            RecordableWindow(
+                id: 7,
+                title: "",
+                applicationName: "",
+                bundleIdentifier: "",
+                frame: CGRect(x: 100, y: 100, width: 640, height: 400)
+            )
+        ]
+        recording.targets.choose(recording.targets.ownWindows[0])
+        await setup.record()
+        let source = try #require(setup.sources.first)
+        source.moveWindow(to: WindowPlace(frame: CGRect(x: 200, y: 100, width: 640, height: 400), isVisible: true))
+        // Screen coordinates of AppKit start at the bottom.
+        await setup.wait { recording.recordedArea?.frame.minX == 200 }
+        #expect(recording.recordedArea?.frame == CGRect(x: 200, y: 400, width: 640, height: 400))
+        source.moveWindow(to: WindowPlace(frame: CGRect(x: 200, y: 100, width: 640, height: 400), isVisible: false))
+        await setup.wait { recording.problems == [.windowHidden] }
+        #expect(recording.problems == [.windowHidden])
+        source.moveWindow(to: WindowPlace(frame: CGRect(x: 200, y: 100, width: 640, height: 400), isVisible: true))
+        await setup.wait { recording.problems.isEmpty }
+        #expect(recording.problems.isEmpty)
+        #expect(await recording.prepareToQuit())
+        #expect(recording.recordedArea == nil)
+    }
+
+    @Test func thePickerListensOnlyWhileItIsOpen() async throws {
+        let setup = try Setup()
+        var environment = setup.recording.environment
+        var opened: [String?] = []
+        environment.microphoneLevels = { id in
+            opened.append(id)
+            return AsyncStream { $0.yield(AudioLevel(rms: 0.1, peak: 0.2)) }
+        }
+        let recording = RecordingCoordinator(services: setup.services, environment: environment)
+        let picker = recording.picker
+        defer { recording.stop() }
+        await setup.record(for: .zero)
+        #expect(await setup.recording.prepareToQuit())
+        #expect(opened.isEmpty, "recording has a level of its own")
+        picker.show()
+        #expect(picker.isListening && opened == [nil])
+        await setup.wait { picker.meter.loudness > 0 }
+        setup.services.settings.microphoneID = "usb"
+        await setup.wait { opened.count == 2 }
+        #expect(opened.last == "usb")
+        setup.services.settings.recordsMicrophone = false
+        await setup.wait { !picker.isListening }
+        #expect(!picker.isListening && picker.meter.loudness == 0)
+        picker.close()
+        setup.services.settings.recordsMicrophone = true
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(!picker.isListening && opened.count == 2)
+        setup.provider.authorizations[.microphone] = .denied
+        setup.services.permissions.refresh()
+        picker.show()
+        #expect(!picker.isListening && opened.count == 2)
+        picker.close()
+    }
+
     @Test func quittingWhileStartingLeavesNothing() async throws {
         let setup = try Setup()
         setup.services.settings.countdown = .five

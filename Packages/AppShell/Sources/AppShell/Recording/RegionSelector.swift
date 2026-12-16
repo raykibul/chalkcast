@@ -90,7 +90,7 @@ final class RegionSelector {
                 backing: .buffered,
                 defer: false
             )
-            title = "Choose Part of the Screen"
+            title = "Choose an Area"
             level = .controlBarPopup
             isOpaque = false
             backgroundColor = .clear
@@ -124,7 +124,7 @@ final class RegionSelectorView: NSView {
         super.init(frame: CGRect(origin: .zero, size: display.frame.size))
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Choose part of \(display.name) to record")
+        setAccessibilityLabel("Choose the area of \(display.name) to record")
         setAccessibilityHelp(
             "Drag to choose. Arrow keys move, with Option they resize, with Shift in larger steps. Return confirms, Escape cancels."
         )
@@ -313,7 +313,7 @@ struct RegionToolbar: View {
                 Button("Cancel", action: cancel)
                 Button("Use This Area", action: confirm).buttonStyle(.borderedProminent)
             } else {
-                Label("Drag over the part of the screen to record", systemImage: "rectangle.dashed")
+                Label("Drag over the area to record", systemImage: "rectangle.dashed")
                 Button("Cancel", action: cancel)
             }
         }

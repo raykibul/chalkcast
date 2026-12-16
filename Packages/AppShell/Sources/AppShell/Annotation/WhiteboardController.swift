@@ -26,6 +26,9 @@ final class WhiteboardController: NSObject, NSWindowDelegate {
     /// Keeps clicks away from a full-screen board in pointer mode.
     @ObservationIgnored private let shield = ShieldView()
 
+    /// False while recording, when the window may lie somewhere else than the teacher left it.
+    @ObservationIgnored var savesFrame = true
+
     @ObservationIgnored var onMouseDown: () -> Void = {}
     @ObservationIgnored var onExit: () -> Void = {}
     @ObservationIgnored var onClose: () -> Void = {}
@@ -64,9 +67,20 @@ final class WhiteboardController: NSObject, NSWindowDelegate {
 
     // MARK: Window
 
-    /// Shows the board, or changes between window and full screen.
-    func show(_ style: Style, on display: Display) {
-        guard self.style != style || panel == nil else { return }
+    /// Whether viewers of a recording see all of the board, or with a full-screen one, all that fits.
+    func isOn(_ area: RecordedArea) -> Bool {
+        switch style {
+        case .fullScreen(let id): id == area.displayUUID
+        case .window: panel.map { area.frame.contains($0.frame) } ?? false
+        case nil: false
+        }
+    }
+
+    /// Shows the board, or changes between window and full screen. `staysInside`: a window opens on `display` even if
+    /// it was left on another one.
+    func show(_ style: Style, on display: Display, staysInside: Bool = false) {
+        let isOutside = staysInside && style == .window && panel.map { !display.frame.contains($0.frame) } ?? false
+        guard self.style != style || panel == nil || isOutside else { return }
         let canvas = canvas ?? makeCanvas()
         closePanel()
         let panel: CanvasPanel
@@ -74,7 +88,12 @@ final class WhiteboardController: NSObject, NSWindowDelegate {
         case .fullScreen:
             panel = CanvasPanel(covering: display.frame, level: .whiteboard)
         case .window:
-            let frame = Self.windowFrame(saved: settings.whiteboardWindowFrame, on: display, all: Display.connected)
+            let saved = settings.whiteboardWindowFrame
+            let frame = Self.windowFrame(
+                saved: staysInside ? saved.flatMap { display.frame.contains($0) ? $0 : nil } : saved,
+                on: display,
+                all: Display.connected
+            )
             panel = CanvasPanel(title: "Whiteboard", frame: frame)
             panel.delegate = self
         }
@@ -104,7 +123,7 @@ final class WhiteboardController: NSObject, NSWindowDelegate {
 
     private func closePanel() {
         guard let panel else { return }
-        if style == .window { settings.whiteboardWindowFrame = panel.frame }
+        if style == .window, savesFrame { settings.whiteboardWindowFrame = panel.frame }
         panel.delegate = nil
         panel.acceptsKey = false
         panel.contentView = nil
@@ -194,7 +213,7 @@ final class WhiteboardController: NSObject, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) { saveFrame() }
 
     private func saveFrame() {
-        if style == .window, let panel { settings.whiteboardWindowFrame = panel.frame }
+        if style == .window, savesFrame, let panel { settings.whiteboardWindowFrame = panel.frame }
     }
 }
 

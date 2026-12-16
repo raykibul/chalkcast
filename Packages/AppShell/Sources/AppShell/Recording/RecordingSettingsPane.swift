@@ -7,10 +7,18 @@ struct RecordingSettingsPane: View {
 
     private var recording: RecordingCoordinator { services.recording }
 
+    /// From the moment the settings were read.
+    private var isRecording: Bool {
+        switch recording.phase {
+        case .preparing, .countdown, .recording, .paused: true
+        case .notRecording, .finalizing: false
+        }
+    }
+
     var body: some View {
         @Bindable var settings = services.settings
         Form {
-            Section("Video") {
+            Section {
                 LabeledContent {
                     QualityPicker(settings: settings).labelsHidden().fixedSize()
                 } label: {
@@ -24,15 +32,33 @@ struct RecordingSettingsPane: View {
                 Toggle("Show the mouse pointer", isOn: $settings.showsCursor)
                 Toggle(isOn: $settings.highlightsClicks) {
                     Text("Highlight mouse clicks")
-                    Text("Draws a ring around each click. Not available when recording a single window.")
+                    Text("Draws a ring around each click.")
+                }
+            } header: {
+                Text("Video")
+            } footer: {
+                if isRecording {
+                    NextRecordingNote(
+                        "You are recording. Quality, compatibility and mouse pointer change with the next recording."
+                    )
                 }
             }
-            Section("Sound") {
+            Section {
                 MicrophonePicker(services: services, recording: recording)
                 if settings.recordsMicrophone { MicrophoneModeRow(recording: recording) }
                 Toggle(isOn: $settings.recordsSystemAudio) {
                     Text("Record the Mac’s sound")
                     Text("For videos and other sounds you play. Chalkcast’s own sounds are left out.")
+                }
+            } header: {
+                Text("Sound")
+            } footer: {
+                if isRecording {
+                    NextRecordingNote(
+                        recording.recordsMicrophone
+                            ? "Another microphone is used right away. The Mac’s sound changes with the next recording."
+                            : "This recording has no microphone. The choices here apply to the next one."
+                    )
                 }
             }
             Section("Start and Stop") {
@@ -65,6 +91,20 @@ struct RecordingSettingsPane: View {
         } set: {
             services.settings.videoCodec = ($0 ? VideoCodec.h264 : .hevc).rawValue
         }
+    }
+}
+
+/// Says what a running recording does not follow.
+private struct NextRecordingNote: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label(text, systemImage: "info.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

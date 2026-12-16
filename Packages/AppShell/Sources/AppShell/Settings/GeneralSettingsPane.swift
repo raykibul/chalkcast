@@ -84,7 +84,7 @@ private struct LibraryFolderRow: View {
             // A test run always uses its own folder.
             .disabled(services.configuration.libraryFolder != nil)
         } label: {
-            Text("Library folder")
+            Text("Recordings folder")
             Text((folder.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath)
                 .truncationMode(.middle)
                 .lineLimit(1)

@@ -199,6 +199,8 @@ final class RecordingTargets {
     /// The chosen window, while Chalkcast runs.
     private(set) var window: RecordableWindow?
     let catalog: any TargetCatalog
+    /// Windows of Chalkcast, which are never offered, for the self-test to record.
+    @ObservationIgnored var ownWindows: [RecordableWindow] = []
 
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let connectedDisplays: @MainActor () -> [RecordableDisplay]
@@ -242,7 +244,7 @@ final class RecordingTargets {
         switch choice {
         case .display(let uuid): displays.first { $0.uuid == uuid }?.name ?? "Disconnected Display"
         case .window: window.map(\.applicationName) ?? "Choose a Window"
-        case .region: "Part of the Screen"
+        case .region: "Area of the Screen"
         case nil: displays.count == 1 ? displays[0].name : "Choose What to Record"
         }
     }
@@ -272,17 +274,18 @@ final class RecordingTargets {
             return .ready(target(for: display))
         case .window:
             guard let window else { return .needsChoice(reason: "Choose the window to record.") }
-            guard let current = try await catalog.windows().first(where: { $0.id == window.id }) else {
+            let windows = try await catalog.windows() + ownWindows
+            guard let current = windows.first(where: { $0.id == window.id }) else {
                 return .needsChoice(reason: "The window you chose is closed, minimized or on another desktop.")
             }
             self.window = current
             return target(for: current).map { .ready($0) } ?? .needsChoice(reason: nil)
         case .region:
             guard let region = settings.lastRegion else {
-                return .needsChoice(reason: "Choose the part of the screen to record.")
+                return .needsChoice(reason: "Choose the area to record.")
             }
             guard let target = target(for: region) else {
-                return .needsChoice(reason: "The part of the screen you recorded last is no longer available.")
+                return .needsChoice(reason: "The area you recorded last is no longer available.")
             }
             return .ready(target)
         }
@@ -292,7 +295,8 @@ final class RecordingTargets {
         ResolvedTarget(capture: .display(display.id), name: display.name, area: display.frame, display: display)
     }
 
-    private func target(for window: RecordableWindow) -> ResolvedTarget? {
+    /// `window.frame` is where the window is now.
+    func target(for window: RecordableWindow) -> ResolvedTarget? {
         // ScreenCaptureKit counts from the top left of the main display, which AppKit lists first.
         guard let main = displays.first else { return nil }
         let frame = CGRect(
@@ -323,7 +327,7 @@ final class RecordingTargets {
         else { return nil }
         return ResolvedTarget(
             capture: .region(display.id, region.rect),
-            name: "Part of \(display.name)",
+            name: "Area of \(display.name)",
             area: display.appKitRect(of: region.rect),
             display: display
         )
