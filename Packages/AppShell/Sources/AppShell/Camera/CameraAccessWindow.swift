@@ -5,7 +5,10 @@ import SwiftUI
 /// Explains why Chalkcast needs the camera before macOS asks, and shows the way to System Settings after a refusal.
 @MainActor
 final class CameraAccessWindow {
-    private unowned let services: AppServices
+    /// Can be gone while macOS still asks for permission.
+    private weak var services: AppServices?
+    private let permissions: PermissionsManager
+    private let captureExclusions: CaptureExclusions
     private let orderFront: @MainActor (NSWindow) -> Void
     private let onGranted: @MainActor () -> Void
     private(set) var window: NSWindow?
@@ -13,11 +16,15 @@ final class CameraAccessWindow {
     private var closeObserver: (any NSObjectProtocol)?
 
     init(
-        services: AppServices,
+        services: AppServices?,
+        permissions: PermissionsManager,
+        captureExclusions: CaptureExclusions,
         orderFront: @escaping @MainActor (NSWindow) -> Void,
         onGranted: @escaping @MainActor () -> Void
     ) {
         self.services = services
+        self.permissions = permissions
+        self.captureExclusions = captureExclusions
         self.orderFront = orderFront
         self.onGranted = onGranted
     }
@@ -38,14 +45,14 @@ final class CameraAccessWindow {
             window.isMovableByWindowBackground = true
             window.contentView = NSHostingView(
                 rootView: CameraAccessContent(
-                    permissions: services.permissions,
+                    permissions: permissions,
                     openSettings: { [weak self] in self?.openSettings() },
                     ask: { [weak self] in Task { await self?.ask() } },
                     cancel: { [weak self] in self?.close() }
                 )
             )
             window.center()
-            services.captureExclusions.add(window)
+            captureExclusions.add(window)
             self.window = window
             closeObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification,
@@ -75,26 +82,26 @@ final class CameraAccessWindow {
         watching = nil
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
-        if let window { services.captureExclusions.remove(window) }
+        if let window { captureExclusions.remove(window) }
         window = nil
     }
 
     /// What "Continue" does.
     func ask() async {
         makeWayForSystem()
-        if await services.permissions.request(.camera) == .granted { finish() }
+        if await permissions.request(.camera) == .granted { finish() }
     }
 
     /// What "Open System Settings" does.
     func openSettings() {
         makeWayForSystem()
-        services.permissions.openSystemSettings(for: .camera)
+        permissions.openSystemSettings(for: .camera)
     }
 
     /// The system's question and System Settings open below our floating windows.
     private func makeWayForSystem() {
         window?.level = .floating
-        if services.annotation.whiteboard.isFullScreen { services.annotation.setMode(.idle) }
+        if let services, services.annotation.whiteboard.isFullScreen { services.annotation.setMode(.idle) }
     }
 
     /// macOS does not say when the teacher flips the switch in System Settings.
@@ -104,8 +111,8 @@ final class CameraAccessWindow {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self else { return }
-                services.permissions.refresh()
-                if services.permissions.status(for: .camera) == .granted { return finish() }
+                permissions.refresh()
+                if permissions.status(for: .camera) == .granted { return finish() }
             }
         }
     }

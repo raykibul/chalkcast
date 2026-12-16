@@ -36,24 +36,32 @@ final class CameraCoordinator: FeatureCoordinator {
 
     let pipeline: CameraPipeline
     @ObservationIgnored private(set) lazy var bubble = BubbleWindowController(
-        settings: services.settings,
+        settings: settings,
         displays: displays,
         orderFront: orderFront
     )
     @ObservationIgnored private(set) lazy var access = CameraAccessWindow(
         services: services,
+        permissions: permissions,
+        captureExclusions: captureExclusions,
         orderFront: orderFront
     ) { [weak self] in
         self?.turnOn()
     }
     @ObservationIgnored private lazy var notice = CameraNotice(
-        exclusions: services.captureExclusions,
+        exclusions: captureExclusions,
         orderFront: orderFront
     )
 
-    @ObservationIgnored private lazy var colorPicker = CustomColorPicker(exclusions: services.captureExclusions)
+    @ObservationIgnored private lazy var colorPicker = CustomColorPicker(exclusions: captureExclusions)
 
-    @ObservationIgnored unowned let services: AppServices
+    /// The services own this object, but work in progress can keep it alive a little longer than them. So it has a
+    /// share in what it needs at any time, and reaches the other features only while they exist.
+    @ObservationIgnored private(set) weak var services: AppServices?
+    @ObservationIgnored let configuration: LaunchConfiguration
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored let captureExclusions: CaptureExclusions
+    @ObservationIgnored private let permissions: PermissionsManager
     @ObservationIgnored private let system: CameraSystem
     @ObservationIgnored private let displays: @MainActor () -> [BubbleDisplay]
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
@@ -73,7 +81,7 @@ final class CameraCoordinator: FeatureCoordinator {
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var needsUpdate = false
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
-    /// Between `start` and `stop`. Afterwards `services` may be gone, while a task is still finishing.
+    /// Between `start` and `stop`.
     @ObservationIgnored private var isStarted = false
 
     /// Tests pass their own cameras and displays, and an `orderFront` that keeps windows off the screen.
@@ -85,6 +93,10 @@ final class CameraCoordinator: FeatureCoordinator {
         orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
     ) {
         self.services = services
+        configuration = services.configuration
+        settings = services.settings
+        captureExclusions = services.captureExclusions
+        permissions = services.permissions
         self.sleepWatcher = sleepWatcher
         let system = system ?? (services.configuration.usesRealCameraAndMicrophone ? .real : .generated)
         self.system = system
@@ -95,7 +107,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     func start() {
         isStarted = true
-        services.hotkeys.setHandler(for: .toggleCamera) { [weak self] in self?.toggle() }
+        services?.hotkeys.setHandler(for: .toggleCamera) { [weak self] in self?.toggle() }
         tasks = [
             Task { [weak self, system] in
                 let updates = await Task.detached(priority: .utility) { system.updates() }.value
@@ -108,7 +120,7 @@ final class CameraCoordinator: FeatureCoordinator {
                 for await _ in NotificationCenter.default.notifications(
                     named: NSApplication.didBecomeActiveNotification
                 ).map({ _ in () }) {
-                    self?.services.permissions.refresh()
+                    self?.permissions.refresh()
                 }
             },
         ]
@@ -120,7 +132,7 @@ final class CameraCoordinator: FeatureCoordinator {
         observeChanges(of: self) { if $0.isStarted { $0.applyEffect() } }
         observeChanges(of: self) {
             guard $0.isStarted else { return }
-            _ = ($0.isOn, $0.previews, $0.needsAccess, $0.services.settings.cameraID)
+            _ = ($0.isOn, $0.previews, $0.needsAccess, $0.settings.cameraID)
         } then: {
             $0.update()
         }
@@ -150,7 +162,7 @@ final class CameraCoordinator: FeatureCoordinator {
     /// Shows the bubble, after asking for camera permission if that is needed.
     func turnOn() {
         guard !isOn else { return }
-        services.permissions.refresh()
+        permissions.refresh()
         if needsAccess {
             stopDrawing()
             access.show()
@@ -173,10 +185,10 @@ final class CameraCoordinator: FeatureCoordinator {
 
     /// The drawing overlay would catch the clicks meant for a window.
     private func stopDrawing() {
-        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
+        if let services, services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
     }
 
-    var needsAccess: Bool { system.needsPermission && services.permissions.status(for: .camera) != .granted }
+    var needsAccess: Bool { system.needsPermission && permissions.status(for: .camera) != .granted }
 
     /// Keeps the camera on for a preview that is on screen.
     func addPreview(_ preview: AnyObject) {
@@ -209,7 +221,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func updateOnce() async {
         guard isStarted else { return await pipeline.stop() }
-        let choice = Choice(cameraID: services.settings.cameraID)
+        let choice = Choice(cameraID: settings.cameraID)
         if failed == choice {
             // Stays visible as failed, also after the bubble is gone.
             await pipeline.stop()
@@ -255,7 +267,7 @@ final class CameraCoordinator: FeatureCoordinator {
         } catch CameraSourceError.notAuthorized {
             status = .off
             guard isStarted else { return }
-            services.permissions.refresh()
+            permissions.refresh()
             if isOn {
                 isOn = false
                 access.show()
@@ -328,7 +340,6 @@ final class CameraCoordinator: FeatureCoordinator {
     // MARK: Settings
 
     private func applyEffect() {
-        let settings = services.settings
         pipeline.isMirrored = settings.mirrorsCamera
         loadOwnPicture()
         pipeline.effect =
@@ -343,7 +354,7 @@ final class CameraCoordinator: FeatureCoordinator {
     private var replacement: BackgroundReplacement {
         // Not the plain camera picture: whoever replaces the room does not want it to be seen.
         let fallback = BackgroundReplacement.builtIn(.calmGradient)
-        switch services.settings.backgroundReplacement {
+        switch settings.backgroundReplacement {
         case .color(let color): return .color(red: color.red, green: color.green, blue: color.blue)
         case .builtIn(let name): return BuiltInBackground(rawValue: name).map { .builtIn($0) } ?? fallback
         case .image: return ownPicture.map { .image($0) } ?? fallback
@@ -351,12 +362,12 @@ final class CameraCoordinator: FeatureCoordinator {
     }
 
     private var ownPictureFolder: URL {
-        services.configuration.applicationSupportFolder.appending(path: "Camera Background")
+        configuration.applicationSupportFolder.appending(path: "Camera Background")
     }
 
     private func loadOwnPicture() {
         let url: URL
-        if case .image(let chosen) = services.settings.backgroundReplacement {
+        if case .image(let chosen) = settings.backgroundReplacement {
             url = chosen
         } else if ownPictureURL == nil,
             let kept = try? FileManager.default.contentsOfDirectory(
@@ -373,9 +384,9 @@ final class CameraCoordinator: FeatureCoordinator {
         ownPictureURL = url
         ownPicture = nil
         isOwnPictureMissing = false
-        Task {
+        Task { [weak self] in
             let image = await Task.detached { BackgroundPicture.load(url) }.value
-            guard url == ownPictureURL else { return }
+            guard let self, url == ownPictureURL else { return }
             ownPicture = image.map(BackgroundImage.init)
             isOwnPictureMissing = image == nil
         }
@@ -383,7 +394,7 @@ final class CameraCoordinator: FeatureCoordinator {
 
     /// Puts the picture chosen earlier behind the teacher again.
     func reuseOwnPicture() {
-        if let ownPictureURL { services.settings.backgroundReplacement = .image(ownPictureURL) }
+        if let ownPictureURL { settings.backgroundReplacement = .image(ownPictureURL) }
     }
 
     /// Lets the teacher pick a picture file as background.
@@ -395,19 +406,19 @@ final class CameraCoordinator: FeatureCoordinator {
         panel.prompt = "Use Picture"
         NSApp.activate()
         panel.begin { [weak self] response in
-            self?.services.captureExclusions.remove(panel)
+            self?.captureExclusions.remove(panel)
             guard response == .OK, let url = panel.url else { return }
             Task { await self?.useOwnPicture(url) }
         }
         // Above a full-screen whiteboard. Opening the panel sets a level of its own.
         panel.level = .controlBarPopup
-        services.captureExclusions.add(panel)
+        captureExclusions.add(panel)
     }
 
     /// Lets the teacher pick the color behind them.
     func chooseColor() {
-        colorPicker.show(services.settings.replacementColor) { [weak self] in
-            self?.services.settings.backgroundReplacement = .color($0)
+        colorPicker.show(settings.replacementColor) { [weak self] in
+            self?.settings.backgroundReplacement = .color($0)
         }
     }
 
@@ -419,7 +430,7 @@ final class CameraCoordinator: FeatureCoordinator {
             isOwnPictureMissing = true
             return
         }
-        services.settings.backgroundReplacement = .image(copy)
-        services.settings.backgroundMode = .replace
+        settings.backgroundReplacement = .image(copy)
+        settings.backgroundMode = .replace
     }
 }

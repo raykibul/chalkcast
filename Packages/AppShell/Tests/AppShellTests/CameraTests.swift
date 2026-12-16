@@ -502,6 +502,83 @@ private final class Fixture {
     }
 }
 
+/// Work in progress can keep the camera alive longer than the services, at the end of a test or when quitting.
+@MainActor
+@Suite struct CameraWithoutServicesTests {
+    private let sandbox: Sandbox
+    private let hardware = FakeHardware()
+    private let permissions: FakePermissions
+    private let settings: SettingsStore
+    private let camera: CameraCoordinator
+    private var services: AppServices?
+    private weak var freed: AppServices?
+
+    init() throws {
+        sandbox = try Sandbox()
+        permissions = FakePermissions(camera: .granted)
+        let services = AppServices(configuration: sandbox.configuration, permissionProvider: permissions)
+        settings = services.settings
+        camera = CameraCoordinator(
+            services: services,
+            system: hardware.system(needsPermission: true),
+            displays: { [Fixture.laptop] },
+            sleepWatcher: SleepWatcher(workspace: NotificationCenter(), session: NotificationCenter()) { false },
+            orderFront: { _ in }
+        )
+        camera.start()
+        self.services = services
+        freed = services
+    }
+
+    @Test(arguments: [true, false])
+    mutating func whileTheCameraStarts(isStopped: Bool) async throws {
+        // Makes starting take a while.
+        hardware.state.withLock { $0.earlyEvent = .systemPortraitChanged(isActive: false) }
+        camera.turnOn()
+        #expect(await eventually { hardware.runningCount == 1 })
+        #expect(camera.status == .starting)
+        if isStopped { camera.stop() }
+        services = nil
+        #expect(freed == nil)
+        settings.cameraID = "usb"
+        settings.backgroundMode = .remove
+        if !isStopped {
+            #expect(await eventually { hardware.current?.id == "usb" && camera.status == .running })
+            #expect(await eventually { camera.pipeline.effect == .remove })
+            hardware.current?.send(.failed)
+            #expect(await eventually { camera.status == .failed })
+            camera.stop()
+        }
+        #expect(await eventually { hardware.runningCount == 0 })
+    }
+
+    @Test mutating func whileAPictureIsCopied() async throws {
+        let original = sandbox.folder.appending(path: "holiday.png")
+        let image = try #require(BuiltInBackground.sunnyWall.makeImage(width: 3000, height: 1500))
+        try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: original)
+        let copying = Task { [camera] in await camera.useOwnPicture(original) }
+        await Task.yield()
+        camera.stop()
+        services = nil
+        #expect(freed == nil)
+        await copying.value
+        #expect(settings.backgroundMode == .replace)
+    }
+
+    @Test mutating func whileAskingForPermission() async throws {
+        permissions.camera = .notDetermined
+        camera.turnOn()
+        #expect(camera.access.window != nil)
+        services = nil
+        #expect(freed == nil)
+        await camera.access.ask()
+        #expect(camera.access.window == nil)
+        #expect(await eventually { camera.status == .running })
+        camera.stop()
+        #expect(await eventually { hardware.runningCount == 0 })
+    }
+}
+
 @MainActor
 @Suite struct BubbleWindowTests {
     @Test func aDraggedBubbleSnapsAndComesBackWhereItWas() async throws {
