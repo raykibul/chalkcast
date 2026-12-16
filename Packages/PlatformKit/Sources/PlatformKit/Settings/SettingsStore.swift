@@ -178,6 +178,12 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.lastRegion, \.lastRegion) }
     }
 
+    /// What was chosen to be recorded last; nil = never chosen.
+    public var recordingTarget: SavedTarget? {
+        get { read(SettingKeys.recordingTarget, \.recordingTarget) }
+        set { store(newValue, SettingKeys.recordingTarget, \.recordingTarget) }
+    }
+
     // MARK: Camera bubble
 
     /// Unique id of the chosen camera; nil = system default. The device may be disconnected.
