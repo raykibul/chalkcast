@@ -21,7 +21,6 @@ final class RecordingCoordinator: FeatureCoordinator {
         case teacher
         case timeLimit
         case diskFull
-        case quitting
         /// The capture ended by itself.
         case ended(RecordingError)
     }
@@ -51,21 +50,20 @@ final class RecordingCoordinator: FeatureCoordinator {
     @ObservationIgnored private let regionFrame: RegionFrame
 
     @ObservationIgnored let environment: RecordingEnvironment
-    @ObservationIgnored unowned let services: AppServices
+    /// The services own this object, but a recording that is being saved can keep it alive a little longer than them. So
+    /// it has a share in what it needs at any time, and reaches the other features only while they exist.
+    @ObservationIgnored private(set) weak var services: AppServices?
+    @ObservationIgnored private let state: AppState
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored private let permissions: PermissionsManager
+    @ObservationIgnored private let configuration: LaunchConfiguration
+    @ObservationIgnored let recordedWindows: RecordedWindows
+    /// Takes every new file.
+    @ObservationIgnored var openForReview: @MainActor (URL) -> Void
 
     // MARK: Work in progress
 
-    private var run: Run? {
-        didSet {
-            services.captureExclusions.apply =
-                run == nil
-                ? nil
-                : { [weak self] in
-                    self?.updateExclusions()
-                    await self?.exclusionUpdate?.value
-                }
-        }
-    }
+    @ObservationIgnored private var run: Run?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     /// Why the capture ended while the countdown was running.
     @ObservationIgnored private var startFailure: RecordingError?
@@ -74,48 +72,57 @@ final class RecordingCoordinator: FeatureCoordinator {
     @ObservationIgnored private var recoveryTask: Task<Void, Never>?
     @ObservationIgnored private var monitors: [Task<Void, Never>] = []
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
-    @ObservationIgnored private var exclusionUpdate: Task<Void, Never>?
-    @ObservationIgnored private var needsExclusionUpdate = false
+    @ObservationIgnored private var windowUpdate: Task<Void, Never>?
+    @ObservationIgnored private var needsWindowUpdate = false
+    /// From the moment the app wants to quit, unless another feature refuses.
+    @ObservationIgnored private var isQuitting = false
+    /// What is left to do if the app keeps running after all.
+    @ObservationIgnored private var postponed: [@MainActor () -> Void] = []
     @ObservationIgnored private var hasAnnouncedTimeLimit = false
     /// Where the last recording went, for the self-test.
     @ObservationIgnored private(set) var lastRecording: FinishedRecording?
 
     init(services: AppServices, environment: RecordingEnvironment? = nil) {
         let environment = environment ?? .standard(for: services.configuration)
-        let exclusions = services.captureExclusions
         let orderFront = environment.orderFront
         self.services = services
+        state = services.state
+        settings = services.settings
+        permissions = services.permissions
+        configuration = services.configuration
+        recordedWindows = services.recordedWindows
+        openForReview = { [weak services] in services?.library.recordingFinished(at: $0) }
         self.environment = environment
         targets = RecordingTargets(
             settings: services.settings,
             catalog: environment.catalog,
             displays: environment.displays
         )
-        countdown = Countdown(exclusions: exclusions, beat: environment.countdownBeat, orderFront: orderFront)
-        notices = RecordingNotices(exclusions: exclusions, orderFront: orderFront)
-        dialog = RecordingDialogPresenter(exclusions: exclusions, orderFront: orderFront)
-        fixIt = FixItWindow(exclusions: exclusions, orderFront: orderFront)
-        regionSelector = RegionSelector(exclusions: exclusions, orderFront: orderFront)
-        clicks = ClickHighlighter(orderFront: orderFront)
-        regionFrame = RegionFrame(exclusions: exclusions, orderFront: orderFront)
+        countdown = Countdown(beat: environment.countdownBeat, orderFront: orderFront)
+        notices = RecordingNotices(displays: environment.displays, orderFront: orderFront)
+        dialog = RecordingDialogPresenter(orderFront: orderFront)
+        fixIt = FixItWindow(orderFront: orderFront)
+        regionSelector = RegionSelector(orderFront: orderFront)
+        clicks = ClickHighlighter(recordedWindows: services.recordedWindows, orderFront: orderFront)
+        regionFrame = RegionFrame(orderFront: orderFront)
     }
 
-    var phase: RecordingPhase { services.state.recordingPhase }
+    var phase: RecordingPhase { state.recordingPhase }
     var isRecording: Bool { phase == .recording || phase == .paused }
 
     /// Where recordings are saved.
-    var folder: URL { services.configuration.libraryFolder ?? services.settings.libraryFolder }
+    var folder: URL { configuration.libraryFolder ?? settings.libraryFolder }
 
     // MARK: Feature
 
     func start() {
-        services.hotkeys.setHandler(for: .toggleRecording) { [weak self] in self?.toggle() }
-        services.hotkeys.setHandler(for: .togglePause) { [weak self] in self?.togglePause() }
-        followExclusions()
+        services?.hotkeys.setHandler(for: .toggleRecording) { [weak self] in self?.toggle() }
+        services?.hotkeys.setHandler(for: .togglePause) { [weak self] in self?.togglePause() }
+        followRecordedWindows()
         tasks = [
             Task { [weak self, list = environment.microphones] in
                 self?.microphones = await Task.detached { list() }.value
-                guard self?.services.configuration.usesRealCameraAndMicrophone == true else { return }
+                guard self?.configuration.usesRealCameraAndMicrophone == true else { return }
                 for await devices in MicrophoneDevices.changes() {
                     self?.microphones = devices.map { Microphone(id: $0.id, name: $0.name) }
                 }
@@ -124,13 +131,19 @@ final class RecordingCoordinator: FeatureCoordinator {
                 let changes = NotificationCenter.default.notifications(
                     named: NSApplication.didChangeScreenParametersNotification
                 )
-                for await _ in changes.map({ _ in () }) { self?.targets.refreshDisplays() }
+                for await _ in changes.map({ _ in () }) { self?.displaysChanged() }
             },
         ]
         // Another copy of the app may be writing to the same folder at this moment.
-        if services.configuration.selfTestFolder == nil, !Self.isAnotherCopyRunning(services.configuration) {
+        if configuration.selfTestFolder == nil, !Self.isAnotherCopyRunning(configuration) {
             tasks.append(Task { [weak self] in await self?.offerRecovery() })
         }
+    }
+
+    /// Displays were connected, disconnected or rearranged.
+    func displaysChanged() {
+        targets.refreshDisplays()
+        notices.update()
     }
 
     func stop() {
@@ -148,14 +161,27 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// Saves a running recording. Never refuses: what can't be saved now is offered for recovery at the next launch.
     func prepareToQuit() async -> Bool {
+        isQuitting = true
         regionSelector.cancel()
         startTask?.cancel()
         await startTask?.value
-        stopRecording(.quitting)
+        stopRecording()
         await finishTask?.value
         await discardTask?.value
         await recoveryTask?.value
         return true
+    }
+
+    func quitWasRefused() {
+        isQuitting = false
+        let actions = postponed
+        postponed = []
+        for action in actions { action() }
+    }
+
+    /// When quitting, no window opens any more; the library finds new files at the next launch.
+    private func unlessQuitting(_ action: @escaping @MainActor () -> Void) {
+        if isQuitting { postponed.append(action) } else { action() }
     }
 
     func selfTest(_ test: SelfTest) async throws { try await runSelfTest(test) }
@@ -174,7 +200,9 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// Starts with the target and settings used last. Opens a window instead when something is missing.
     func startRecording(withoutMicrophone: Bool = false) {
-        guard startTask == nil, finishTask == nil, services.state.transitionRecording(to: .preparing) else { return }
+        guard !isQuitting, startTask == nil, finishTask == nil, state.transitionRecording(to: .preparing) else {
+            return
+        }
         regionSelector.cancel()
         picker.close()
         fixIt.close()
@@ -183,7 +211,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         problems = []
         startFailure = nil
         startTask = Task {
-            await discardTask?.value
+            _ = try? await unlessCancelled { await self.discardTask?.value }
             let next = await attempt(withoutMicrophone: withoutMicrophone)
             startTask = nil
             // Only now is the flow ready for another attempt.
@@ -195,26 +223,24 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// Returns what to show when the recording did not start.
     private func attempt(withoutMicrophone: Bool) async -> (@MainActor () -> Void)? {
-        let settings = services.settings
         let wantsMicrophone = settings.recordsMicrophone && !withoutMicrophone && environment.allowsMicrophone
-        let found = await preflight(wantsMicrophone: wantsMicrophone)
-        guard !Task.isCancelled else { return abandon() }
-        guard found.isEmpty else {
-            return abandon { self.showFixIt(found, wantsMicrophone: wantsMicrophone) }
-        }
-
         let target: ResolvedTarget
         do {
-            switch try await targets.resolve() {
+            let found = try await unlessCancelled { await self.preflight(wantsMicrophone: wantsMicrophone) }
+            guard found.isEmpty else {
+                return abandon { self.showFixIt(found, wantsMicrophone: wantsMicrophone) }
+            }
+            switch try await unlessCancelled({ try await self.targets.resolve() }) {
             case .ready(let resolved): target = resolved
             case .needsChoice(let reason): return abandon { self.picker.show(reason: reason) }
             }
+        } catch is CancellationError {
+            return abandon()
         } catch {
             return abandon { self.showStartError(error) }
         }
-        guard !Task.isCancelled else { return abandon() }
 
-        notices.area = target.display.visibleFrame
+        notices.displayUUID = target.display.uuid
         let folder = folder
         let session = RecordingSession(
             configuration: RecordingConfiguration(
@@ -225,7 +251,7 @@ final class RecordingCoordinator: FeatureCoordinator {
                 microphoneID: settings.microphoneID,
                 capturesSystemAudio: settings.recordsSystemAudio,
                 showsCursor: settings.showsCursor,
-                excludedWindowIDs: Array(services.captureExclusions.windowIDs),
+                visibleWindowIDs: Array(recordedWindows.windowIDs),
                 outputFolder: folder
             ),
             source: environment.makeSource()
@@ -239,13 +265,13 @@ final class RecordingCoordinator: FeatureCoordinator {
         listen(to: run)
 
         do {
-            try await session.prepare()
+            try await unlessCancelled { try await session.prepare() }
             // Windows may have opened since the list above was made.
-            updateExclusions()
+            updateRecordedWindows()
             try checkStart()
             let seconds = settings.countdown.rawValue
             if seconds > 0 {
-                services.state.transitionRecording(to: .countdown)
+                state.transitionRecording(to: .countdown)
                 if case .region = target.capture { regionFrame.show(around: target.area) }
                 _ = await countdown.run(
                     seconds: seconds,
@@ -261,10 +287,12 @@ final class RecordingCoordinator: FeatureCoordinator {
             let failure = startFailure ?? error
             self.run = nil
             regionFrame.hide()
-            await session.cancel()
+            // In the background: a capture that hangs while starting would hold up the next start. The session stops it
+            // whenever it answers.
+            discardTask = Task { await session.cancel() }
             return failure is CancellationError ? abandon() : abandon { self.showStartError(failure) }
         }
-        services.state.transitionRecording(to: .recording)
+        state.transitionRecording(to: .recording)
         monitor(run)
         return nil
     }
@@ -275,7 +303,7 @@ final class RecordingCoordinator: FeatureCoordinator {
     }
 
     private func abandon(then next: (@MainActor () -> Void)? = nil) -> (@MainActor () -> Void)? {
-        services.state.transitionRecording(to: .notRecording)
+        state.transitionRecording(to: .notRecording)
         return next
     }
 
@@ -284,7 +312,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         // A chosen microphone that is gone is replaced by the default one, so any will do.
         let hasMicrophone = wantsMicrophone ? await Task.detached { !list().isEmpty }.value : true
         return await Preflight.problems(
-            permissions: services.permissions,
+            permissions: permissions,
             folder: folder,
             wantsMicrophone: wantsMicrophone,
             hasMicrophone: hasMicrophone,
@@ -295,7 +323,7 @@ final class RecordingCoordinator: FeatureCoordinator {
     private func showStartError(_ error: any Error) {
         switch error as? RecordingError {
         case .screenRecordingNotPermitted:
-            showFixIt([.screenRecording], wantsMicrophone: services.settings.recordsMicrophone)
+            showFixIt([.screenRecording], wantsMicrophone: settings.recordsMicrophone, isScreenRefused: true)
         case .microphoneNotPermitted:
             showFixIt([.microphoneAccess(canAsk: false)], wantsMicrophone: true)
         case .noMicrophone: showFixIt([.noMicrophone], wantsMicrophone: true)
@@ -319,11 +347,17 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
     }
 
-    private func showFixIt(_ problems: [PreflightProblem], wantsMicrophone: Bool) {
+    /// `isScreenRefused`: macOS refused the capture although it calls the permission granted, which happens until the app
+    /// is opened again. So the status can't tell when this is fixed, and the problem stays listed.
+    private func showFixIt(_ problems: [PreflightProblem], wantsMicrophone: Bool, isScreenRefused: Bool = false) {
         showFixIt(
             problems,
             goal: "Start Recording",
-            check: { [weak self] in await self?.preflight(wantsMicrophone: wantsMicrophone) ?? [] },
+            isScreenRefused: isScreenRefused,
+            check: { [weak self] in
+                let found = await self?.preflight(wantsMicrophone: wantsMicrophone) ?? []
+                return isScreenRefused && !found.contains(.screenRecording) ? [.screenRecording] + found : found
+            },
             proceed: { [weak self] in self?.startRecording(withoutMicrophone: $0) }
         )
     }
@@ -331,21 +365,27 @@ final class RecordingCoordinator: FeatureCoordinator {
     private func showFixIt(
         _ problems: [PreflightProblem],
         goal: String,
+        isScreenRefused: Bool = false,
         check: @escaping () async -> [PreflightProblem],
         proceed: @escaping (Bool) -> Void
     ) {
-        // The drawing overlay would catch the clicks meant for this window.
-        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
-        let permissions = services.permissions
+        services?.annotation.uncoverWindows()
+        let permissions = permissions
         fixIt.show(
             problems,
             goal: goal,
             actions: FixItWindow.Actions(
                 check: check,
-                request: { [weak self] permission in Task { await self?.services.onboarding.ask(for: permission) } },
+                request: { [weak self] permission in
+                    // Asking for what is granted would do nothing.
+                    if isScreenRefused, permission == .screenRecording {
+                        return permissions.openSystemSettings(for: permission)
+                    }
+                    Task { await self?.services?.onboarding.ask(for: permission) }
+                },
                 openSettings: { permissions.openSystemSettings(for: $0) },
-                quitAndReopen: { [weak self] in self?.services.onboarding.quitAndReopen() },
-                chooseFolder: services.configuration.libraryFolder == nil
+                quitAndReopen: { [weak self] in self?.services?.onboarding.quitAndReopen() },
+                chooseFolder: configuration.libraryFolder == nil
                     ? { [weak self] in self?.chooseFolder() } : nil,
                 proceed: { [weak self] in
                     self?.fixIt.close()
@@ -356,16 +396,9 @@ final class RecordingCoordinator: FeatureCoordinator {
     }
 
     func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.canCreateDirectories = true
-        panel.directoryURL = services.settings.libraryFolder
-        panel.prompt = "Save Recordings Here"
+        guard let services else { return }
         NSApp.activate()
-        panel.begin { [weak self] response in
-            if response == .OK, let url = panel.url { self?.services.settings.libraryFolder = url }
-        }
+        LibraryFolderPanel.show(services, on: fixIt.panel) { _ in }
     }
 
     // MARK: While recording
@@ -390,7 +423,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         case .warning(.microphoneLost(let switched)):
             clear(.microphoneLost(switchedToDefault: !switched))
             add(.microphoneLost(switchedToDefault: switched))
-        case .stopped(let error):
+        case .finishing(let error), .stopped(let error):
             switch phase {
             case .recording, .paused: stopRecording(error.map { .ended($0) } ?? .teacher)
             case .preparing, .countdown:
@@ -418,11 +451,12 @@ final class RecordingCoordinator: FeatureCoordinator {
                     let current = await run.session.statistics
                     guard !Task.isCancelled, let self else { return }
                     refreshMicrophoneMode()
-                    let dropped = current.framesDropped - last.framesDropped
-                    let written = current.framesWritten - last.framesWritten
+                    if Self.isStuttering(from: last, to: current) {
+                        add(.droppingFrames)
+                    } else {
+                        clear(.droppingFrames)
+                    }
                     last = current
-                    // A single lost frame is invisible; one in twenty is not.
-                    if dropped * 19 > written { add(.droppingFrames) } else { clear(.droppingFrames) }
                 }
             },
         ]
@@ -431,8 +465,17 @@ final class RecordingCoordinator: FeatureCoordinator {
         if case .window = run.target.capture { return }
         clicks.start { [weak self] in
             guard let self else { return false }
-            return phase == .recording && services.settings.highlightsClicks
+            return phase == .recording && settings.highlightsClicks
         }
+    }
+
+    /// Viewers notice when one frame in twenty is missing, but not a few single ones. On a still screen nearly all frames
+    /// are repeated ones.
+    static func isStuttering(from earlier: RecordingStatistics, to later: RecordingStatistics) -> Bool {
+        let dropped = later.framesDropped - earlier.framesDropped
+        let shown =
+            later.framesWritten + later.framesRepeated - earlier.framesWritten - earlier.framesRepeated
+        return dropped >= 5 && dropped * 19 > shown
     }
 
     private func handle(_ event: DiskSpaceEvent) {
@@ -449,7 +492,7 @@ final class RecordingCoordinator: FeatureCoordinator {
     }
 
     func checkTimeLimit(at seconds: TimeInterval) {
-        guard let minutes = services.settings.timeLimitMinutes else { return }
+        guard let minutes = settings.timeLimitMinutes else { return }
         let left = TimeInterval(minutes * 60) - seconds
         if left <= 0 {
             stopRecording(.timeLimit)
@@ -488,30 +531,30 @@ final class RecordingCoordinator: FeatureCoordinator {
         if current != microphoneMode { microphoneMode = current }
     }
 
-    /// Keeps the hidden windows hidden while windows open and close.
-    private func followExclusions() {
+    /// Windows that viewers should see can open while recording, such as the camera bubble.
+    private func followRecordedWindows() {
         observeChanges(of: self) {
-            _ = $0.services.captureExclusions.windowIDs
+            _ = $0.recordedWindows.windowIDs
         } then: {
-            $0.updateExclusions()
+            $0.updateRecordedWindows()
         }
     }
 
     /// One update at a time, always ending with the latest list.
-    private func updateExclusions() {
+    private func updateRecordedWindows() {
         guard run != nil else { return }
-        needsExclusionUpdate = true
-        guard exclusionUpdate == nil else { return }
-        exclusionUpdate = Task {
-            while needsExclusionUpdate, let session = run?.session {
-                needsExclusionUpdate = false
+        needsWindowUpdate = true
+        guard windowUpdate == nil else { return }
+        windowUpdate = Task {
+            while needsWindowUpdate, let session = run?.session {
+                needsWindowUpdate = false
                 do {
-                    try await session.updateExcludedWindows(Array(services.captureExclusions.windowIDs))
+                    try await session.updateVisibleWindows(Array(recordedWindows.windowIDs))
                 } catch {
-                    log.error("Could not hide windows from the recording, code \((error as NSError).code)")
+                    log.error("Could not change the recorded windows, code \((error as NSError).code)")
                 }
             }
-            exclusionUpdate = nil
+            windowUpdate = nil
         }
     }
 
@@ -522,13 +565,18 @@ final class RecordingCoordinator: FeatureCoordinator {
         guard let session = run?.session else { return }
         switch phase {
         case .recording:
-            services.state.transitionRecording(to: .paused)
+            state.transitionRecording(to: .paused)
             Task { await session.pause() }
         case .paused:
-            services.state.transitionRecording(to: .recording)
+            state.transitionRecording(to: .recording)
             Task { await session.resume() }
         default: break
         }
+    }
+
+    /// The display being recorded, as it is now; nil when it is gone.
+    private var currentDisplay: RecordableDisplay? {
+        targets.displays.first { $0.uuid == run?.target.display.uuid }
     }
 
     func confirmDiscard() {
@@ -544,7 +592,7 @@ final class RecordingCoordinator: FeatureCoordinator {
                     .init(title: "Keep Recording", role: .cancel),
                 ]
             ),
-            on: run?.target.display
+            on: currentDisplay
         )
     }
 
@@ -561,7 +609,7 @@ final class RecordingCoordinator: FeatureCoordinator {
                     .init(title: "Keep Recording", role: .cancel),
                 ]
             ),
-            on: run?.target.display
+            on: currentDisplay
         )
     }
 
@@ -576,7 +624,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         guard isRecording, let session = run?.session else { return }
         endMonitoring()
         run = nil
-        services.state.transitionRecording(to: .notRecording)
+        state.transitionRecording(to: .notRecording)
         discardTask = Task { await session.cancel() }
     }
 
@@ -588,15 +636,16 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     func stopRecording(_ reason: StopReason = .teacher) {
         guard isRecording, let run, finishTask == nil else { return }
-        services.state.transitionRecording(to: .finalizing)
+        state.transitionRecording(to: .finalizing)
         endMonitoring()
         finishTask = Task {
             let result: Result<FinishedRecording, any Error>
             do { result = .success(try await run.session.stop()) } catch { result = .failure(error) }
             self.run = nil
             finishTask = nil
-            services.state.transitionRecording(to: .notRecording)
-            finished(result, reason: reason, folder: run.folder)
+            state.transitionRecording(to: .notRecording)
+            if case .success(let recording) = result { lastRecording = recording }
+            unlessQuitting { self.finished(result, reason: reason, run: run) }
         }
     }
 
@@ -611,14 +660,12 @@ final class RecordingCoordinator: FeatureCoordinator {
         meter.reset()
     }
 
-    private func finished(_ result: Result<FinishedRecording, any Error>, reason: StopReason, folder: URL) {
+    private func finished(_ result: Result<FinishedRecording, any Error>, reason: StopReason, run: Run) {
         switch result {
         case .success(let recording):
-            lastRecording = recording
-            // When quitting, the library finds the file at the next launch.
-            guard reason != .quitting else { return }
-            services.library.recordingFinished(at: recording.url)
-            if let notice = Self.notice(for: reason) { notices.post(notice) }
+            openForReview(recording.url)
+            let isDisplayGone = !environment.displays().contains { $0.uuid == run.target.display.uuid }
+            if let notice = Self.notice(for: reason, isDisplayGone: isDisplayGone) { notices.post(notice) }
         case .failure(RecordingError.nothingRecorded):
             notices.post(
                 RecordingNotice(
@@ -631,19 +678,18 @@ final class RecordingCoordinator: FeatureCoordinator {
             )
         case .failure(let error):
             log.error("Recording could not be finished, code \((error as NSError).code)")
-            guard reason != .quitting else { return }
-            recoveryTask = Task { await offerRecovery(in: folder, after: error) }
+            recoveryTask = Task { await offerRecovery(in: run.folder, after: error) }
         }
     }
 
-    private static func notice(for reason: StopReason) -> RecordingNotice? {
+    static func notice(for reason: StopReason, isDisplayGone: Bool) -> RecordingNotice? {
         func make(_ tone: RecordingNotice.Tone, _ symbol: String, _ title: String, _ message: String) -> RecordingNotice
         {
             RecordingNotice(id: "finished", tone: tone, symbol: symbol, title: title, message: message)
         }
         return switch reason {
         // The teacher pressed stop in the macOS menu bar.
-        case .teacher, .quitting, .ended(.captureStoppedByUser): nil
+        case .teacher, .ended(.captureStoppedByUser): nil
         case .timeLimit:
             make(.success, "timer", "Time limit reached", "The recording was stopped and saved.")
         case .diskFull:
@@ -653,12 +699,19 @@ final class RecordingCoordinator: FeatureCoordinator {
                 "The disk is almost full",
                 "The recording was stopped and saved. Free some space before the next one."
             )
-        case .ended(.captureStopped), .ended(.targetUnavailable):
+        case .ended(let error) where isDisplayGone || error == .targetUnavailable:
             make(
                 .warning,
                 "display.trianglebadge.exclamationmark",
                 "The recording ended early",
                 "The screen or window went away. Everything up to then was saved."
+            )
+        case .ended(.captureStopped):
+            make(
+                .warning,
+                "exclamationmark.triangle",
+                "The recording ended early",
+                "macOS stopped recording the screen. Everything up to then was saved."
             )
         case .ended:
             make(
@@ -681,6 +734,23 @@ final class RecordingCoordinator: FeatureCoordinator {
     func offerRecovery(in folder: URL? = nil, after error: (any Error)? = nil) async {
         let folder = folder ?? self.folder
         let found = await RecordingRecovery.interruptedRecordings(in: folder)
+        guard phase == .notRecording else {
+            // The next recording was started while the files were examined. A question would disturb it.
+            if let error {
+                notices.post(
+                    RecordingNotice(
+                        id: "not saved",
+                        tone: .warning,
+                        symbol: "exclamationmark.triangle",
+                        title: "Your last recording could not be saved",
+                        message: found.isEmpty
+                            ? error.localizedDescription
+                            : "Chalkcast kept what it could and offers to recover it the next time you open it."
+                    )
+                )
+            }
+            return
+        }
         guard let newest = found.first else {
             if let error {
                 dialog.show(
@@ -695,8 +765,6 @@ final class RecordingCoordinator: FeatureCoordinator {
             }
             return
         }
-        // A recording may have been started while the files were examined.
-        guard phase == .notRecording else { return }
         let total = Self.spokenDuration(Int(found.map(\.duration).reduce(0, +).rounded()))
         let when = newest.startedAt.formatted(date: .abbreviated, time: .shortened)
         dialog.show(
@@ -745,7 +813,7 @@ final class RecordingCoordinator: FeatureCoordinator {
                 }
             }
             // Newest first. The library finds any others by itself, and one review window is enough.
-            if let url = recovered.first { services.library.recordingFinished(at: url) }
+            if let url = recovered.first { unlessQuitting { self.openForReview(url) } }
             let failed = recordings.count - recovered.count
             if failed > 0 {
                 notices.post(
@@ -774,13 +842,13 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     @discardableResult
     func captureScreenshot() async -> URL? {
-        services.permissions.refresh()
-        guard services.permissions.status(for: .screenRecording) == .granted else {
+        permissions.refresh()
+        guard permissions.status(for: .screenRecording) == .granted else {
             showFixIt(
                 [.screenRecording],
                 goal: "Take Screenshot",
                 check: { [weak self] in
-                    guard let permissions = self?.services.permissions else { return [] }
+                    guard let permissions = self?.permissions else { return [] }
                     permissions.refresh()
                     return permissions.status(for: .screenRecording) == .granted ? [] : [.screenRecording]
                 },
@@ -800,11 +868,11 @@ final class RecordingCoordinator: FeatureCoordinator {
                     return nil
                 }
             }
-            let image = try await environment.takePicture(target.capture, Array(services.captureExclusions.windowIDs))
+            let image = try await environment.takePicture(target.capture, Array(recordedWindows.windowIDs))
             let folder = folder.appending(path: "Screenshots", directoryHint: .isDirectory)
             let url = try await Task.detached { try Screenshotter.save(image, to: folder) }.value
             try Screenshotter.copy(image, to: environment.pasteboard)
-            notices.area = target.display.visibleFrame
+            notices.displayUUID = target.display.uuid
             notices.post(
                 RecordingNotice(
                     id: "screenshot",
@@ -830,4 +898,26 @@ final class RecordingCoordinator: FeatureCoordinator {
             return nil
         }
     }
+}
+
+/// What `work` returns, or `CancellationError` as soon as the current task is cancelled. Some work, such as a capture
+/// that macOS does not start, takes no notice of that; it then goes on by itself.
+@MainActor
+func unlessCancelled<Result: Sendable>(
+    _ work: @escaping @MainActor () async throws -> Result
+) async throws -> Result {
+    let (results, sink) = AsyncThrowingStream<Result, any Error>.makeStream()
+    Task {
+        do {
+            sink.yield(try await work())
+            sink.finish()
+        } catch {
+            sink.finish(throwing: error)
+        }
+    }
+    for try await result in results {
+        try Task.checkCancellation()
+        return result
+    }
+    throw CancellationError()
 }

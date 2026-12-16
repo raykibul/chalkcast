@@ -8,16 +8,12 @@ import SwiftUI
 /// keyboard, and when displays change.
 @MainActor
 final class RegionSelector {
-    private let exclusions: CaptureExclusions
     private let orderFront: @MainActor (NSWindow) -> Void
     private(set) var views: [RegionSelectorView] = []
     private var panels: [NSPanel] = []
     private var completion: ((SavedRegion?) -> Void)?
 
-    init(exclusions: CaptureExclusions, orderFront: @escaping @MainActor (NSWindow) -> Void) {
-        self.exclusions = exclusions
-        self.orderFront = orderFront
-    }
+    init(orderFront: @escaping @MainActor (NSWindow) -> Void) { self.orderFront = orderFront }
 
     var isOpen: Bool { completion != nil }
 
@@ -45,7 +41,6 @@ final class RegionSelector {
             }
             view.onCancel = { [weak self] in self?.finish(with: nil) }
             panel.contentView = view
-            exclusions.add(panel)
             panels.append(panel)
             views.append(view)
             orderFront(panel)
@@ -80,7 +75,6 @@ final class RegionSelector {
         self.completion = nil
         NotificationCenter.default.removeObserver(self)
         for panel in panels {
-            exclusions.remove(panel)
             panel.close()
         }
         panels = []

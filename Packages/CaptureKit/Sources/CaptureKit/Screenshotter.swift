@@ -2,15 +2,16 @@ import AppKit
 @preconcurrency import ScreenCaptureKit
 import UniformTypeIdentifiers
 
-/// Takes still pictures with the same targets and hidden windows as a recording.
+/// Takes still pictures with the same targets and the same windows as a recording.
 public enum Screenshotter {
-    /// A picture of `target` in full resolution. Throws `RecordingError`; never asks for permission.
+    /// A picture of `target` in full resolution. Of this app, only `visibleWindowIDs` are in it. Throws
+    /// `RecordingError`; never asks for permission.
     public static func capture(
         _ target: CaptureTarget,
-        excludedWindowIDs: [CGWindowID] = [],
+        visibleWindowIDs: [CGWindowID] = [],
         showsCursor: Bool = false
     ) async throws -> CGImage {
-        let picture = try await CapturePicture(target: target, excludedWindowIDs: excludedWindowIDs)
+        let picture = try await CapturePicture(target: target, visibleWindowIDs: visibleWindowIDs)
         let settings = SCStreamConfiguration()
         settings.width = Int(picture.pixelSize.width)
         settings.height = Int(picture.pixelSize.height)

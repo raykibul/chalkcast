@@ -40,7 +40,7 @@ struct RecordingEnvironment {
                 catalog: ScreenTargetCatalog(),
                 microphones: { isSandboxed ? [] : Microphone.connected() },
                 allowsMicrophone: configuration.usesRealCameraAndMicrophone,
-                takePicture: { try await Screenshotter.capture($0, excludedWindowIDs: $1) },
+                takePicture: { try await Screenshotter.capture($0, visibleWindowIDs: $1) },
                 pasteboard: pasteboard
             )
         }

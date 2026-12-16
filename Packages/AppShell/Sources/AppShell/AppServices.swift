@@ -9,6 +9,8 @@ protocol FeatureCoordinator: AnyObject {
     /// Called before quitting, for work that has to finish first, such as saving a recording. Return false to
     /// keep the app running.
     func prepareToQuit() async -> Bool
+    /// Called when a later feature refused after `prepareToQuit` returned true, so the app keeps running.
+    func quitWasRefused()
     /// Called when the app quits. Must not block.
     func stop()
     /// With `--self-test`: uses the feature in the running app and reports what it finds. Features run one after another,
@@ -18,6 +20,7 @@ protocol FeatureCoordinator: AnyObject {
 
 extension FeatureCoordinator {
     func prepareToQuit() async -> Bool { true }
+    func quitWasRefused() {}
     func selfTest(_ test: SelfTest) async throws {}
 }
 
@@ -29,7 +32,7 @@ final class AppServices {
     let settings: SettingsStore
     let permissions: PermissionsManager
     let hotkeys: HotkeyManager
-    let captureExclusions = CaptureExclusions()
+    let recordedWindows = RecordedWindows()
 
     private(set) lazy var annotation = AnnotationCoordinator(services: self)
     private(set) lazy var recording = RecordingCoordinator(services: self)
@@ -69,8 +72,17 @@ final class AppServices {
     func quit() { quitController.quit() }
 
     /// Asks every feature in turn; the first refusal ends it.
-    func prepareToQuit() async -> Bool {
-        for feature in features where !(await feature.prepareToQuit()) { return false }
+    func prepareToQuit() async -> Bool { await prepareToQuit(features) }
+
+    func prepareToQuit(_ features: [any FeatureCoordinator]) async -> Bool {
+        var prepared: [any FeatureCoordinator] = []
+        for feature in features {
+            guard await feature.prepareToQuit() else {
+                for feature in prepared { feature.quitWasRefused() }
+                return false
+            }
+            prepared.append(feature)
+        }
         return true
     }
 

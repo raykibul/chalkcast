@@ -9,8 +9,9 @@ public actor ScreenCaptureSource: CaptureSource {
     private var configuration: RecordingConfiguration?
     private var receiver: StreamReceiver?
     private var activity: (any NSObjectProtocol)?
+    private var isStopped = false
     private var microphoneWatch: Task<Void, Never>?
-    private let hiddenWindows = LatestSetting<[CGWindowID]>()
+    private let visibleWindows = LatestSetting<[CGWindowID]>()
 
     public init() {}
 
@@ -33,8 +34,10 @@ public actor ScreenCaptureSource: CaptureSource {
 
         let picture = try await CapturePicture(
             target: configuration.target,
-            excludedWindowIDs: configuration.excludedWindowIDs
+            visibleWindowIDs: configuration.visibleWindowIDs
         )
+        // ScreenCaptureKit can take long to answer. Whoever gave up meanwhile must not get a stream.
+        guard !isStopped else { throw RecordingError.cancelled }
         let size = configuration.preset.videoSize(for: picture.pixelSize)
         let settings = Self.settings(for: configuration, picture: picture, size: size)
         let receiver = StreamReceiver(handler: handler)
@@ -63,7 +66,7 @@ public actor ScreenCaptureSource: CaptureSource {
         }
         do {
             // Also applies what was asked for while the stream was starting.
-            try await hiddenWindows.start { [weak self] ids in try await self?.hideWindows(ids) }
+            try await visibleWindows.start { [weak self] ids in try await self?.showWindows(ids) }
         } catch {
             await stop()
             throw Self.recordingError(error)
@@ -79,11 +82,12 @@ public actor ScreenCaptureSource: CaptureSource {
     }
 
     public func stop() async {
+        isStopped = true
         microphoneWatch?.cancel()
         microphoneWatch = nil
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
-        await hiddenWindows.stop()
+        await visibleWindows.stop()
         guard let stream else { return }
         self.stream = nil
         // Fails when the stream has ended already, which is what we want.
@@ -101,16 +105,16 @@ public actor ScreenCaptureSource: CaptureSource {
     }
 
     /// Calls made before or during `start` take effect when it is done. Of overlapping calls the latest wins.
-    public func updateExcludedWindows(_ ids: [CGWindowID]) async throws {
-        do { try await hiddenWindows.set(ids) } catch { throw Self.recordingError(error) }
+    public func updateVisibleWindows(_ ids: [CGWindowID]) async throws {
+        do { try await visibleWindows.set(ids) } catch { throw Self.recordingError(error) }
     }
 
-    private func hideWindows(_ ids: [CGWindowID]) async throws {
+    private func showWindows(_ ids: [CGWindowID]) async throws {
         guard let stream, let configuration else { return }
         if case .window = configuration.target { return }
-        let picture = try await CapturePicture(target: configuration.target, excludedWindowIDs: ids)
+        let picture = try await CapturePicture(target: configuration.target, visibleWindowIDs: ids)
         try await stream.updateContentFilter(picture.filter)
-        self.configuration?.excludedWindowIDs = ids
+        self.configuration?.visibleWindowIDs = ids
     }
 
     private static func settings(
@@ -204,7 +208,7 @@ struct CapturePicture {
     let sourceRect: CGRect?
     let pixelSize: CGSize
 
-    init(target: CaptureTarget, excludedWindowIDs: [CGWindowID]) async throws {
+    init(target: CaptureTarget, visibleWindowIDs: [CGWindowID]) async throws {
         guard CGPreflightScreenCaptureAccess() else { throw RecordingError.screenRecordingNotPermitted }
         let content: SCShareableContent
         do {
@@ -217,8 +221,11 @@ struct CapturePicture {
             guard let display = content.displays.first(where: { $0.displayID == id }) else {
                 throw RecordingError.targetUnavailable
             }
-            let excluded = content.windows.filter { excludedWindowIDs.contains($0.windowID) }
-            return SCContentFilter(display: display, excludingWindows: excluded)
+            // Leaving out the whole app also covers what opens later, such as menus and tooltips.
+            let app = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+            if app.isEmpty { log.error("The system does not list this app, so its windows are in the video") }
+            let visible = content.windows.filter { visibleWindowIDs.contains($0.windowID) }
+            return SCContentFilter(display: display, excludingApplications: app, exceptingWindows: visible)
         }
 
         var area: CGRect?

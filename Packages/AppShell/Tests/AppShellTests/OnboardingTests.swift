@@ -55,6 +55,21 @@ import Testing
         #expect(provider.openedSettings == [.microphone])
     }
 
+    @Test func anAnswerMayComeAfterTheServicesAreGone() async throws {
+        let provider = SandboxPermissionProvider(usesRealScreen: false)
+        var (services, folder): (AppServices?, URL) = try services(provider)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        weak let gone = services
+        let onboarding = OnboardingController(services: try #require(services)) { _ in }
+        let answer = Task { await onboarding.ask(for: .microphone) }
+        services = nil
+        #expect(gone == nil)
+        await answer.value
+        #expect(onboarding.permissions.status(for: .microphone) == .granted)
+        onboarding.show()
+        #expect(onboarding.window == nil)
+    }
+
     @Test func reopeningKeepsTheLaunchOptions() {
         let app = URL(filePath: "/Applications/Chalkcast.app")
         #expect(

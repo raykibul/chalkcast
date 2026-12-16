@@ -22,7 +22,7 @@ final class RecordingPanel: NSPanel {
         let style: NSWindow.StyleMask =
             kind == .titled
             ? [.titled, .closable, .fullSizeContentView, .nonactivatingPanel] : [.borderless, .nonactivatingPanel]
-        // Not deferred: the window needs its number at once to be kept out of recordings.
+        // Not deferred: the window needs its number at once for `RecordedWindows`.
         super.init(
             contentRect: CGRect(x: 0, y: 0, width: 100, height: 100),
             styleMask: style,

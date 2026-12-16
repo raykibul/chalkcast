@@ -41,12 +41,12 @@ public protocol CaptureSource: Sendable {
     /// Moves microphone capture to the system default device. Throws when there is none.
     func useDefaultMicrophone() async throws
 
-    /// Replaces the list of windows hidden from the video. Calls made before or during `start` must not get lost, and
-    /// of overlapping calls the latest list must win.
-    func updateExcludedWindows(_ ids: [CGWindowID]) async throws
+    /// Replaces the list of this app's windows that are in the video. Calls made before or during `start` must not get
+    /// lost, and of overlapping calls the latest list must win.
+    func updateVisibleWindows(_ ids: [CGWindowID]) async throws
 }
 
 extension CaptureSource {
     public var isRealTime: Bool { true }
-    public func updateExcludedWindows(_ ids: [CGWindowID]) async throws {}
+    public func updateVisibleWindows(_ ids: [CGWindowID]) async throws {}
 }

@@ -11,20 +11,16 @@ final class Countdown {
     private(set) var isRunning = false
     @ObservationIgnored private var isSkipped = false
     @ObservationIgnored let panel: RecordingPanel
-    @ObservationIgnored private let exclusions: CaptureExclusions
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
     @ObservationIgnored private let beat: Duration
 
     init(
-        exclusions: CaptureExclusions,
         beat: Duration,
         orderFront: @escaping @MainActor (NSWindow) -> Void
     ) {
-        self.exclusions = exclusions
         self.orderFront = orderFront
         self.beat = beat
         panel = RecordingPanel(.floating, title: "Countdown")
-        exclusions.add(panel)
     }
 
     isolated deinit {
@@ -55,7 +51,6 @@ final class Countdown {
         )
         panel.center(on: target.area, within: target.display.visibleFrame)
         orderFront(panel)
-        exclusions.add(panel)
         // Esc and Return work at once; the app in front stays active and gets the keyboard back afterwards.
         if panel.isVisible { panel.makeKey() }
         Accessibility.announce("Recording starts in \(seconds) seconds")

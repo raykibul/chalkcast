@@ -101,19 +101,18 @@ import Testing
     }
 
     @Test func escapeCancelsAndRemovesTheWindows() throws {
-        let exclusions = CaptureExclusions()
-        let selector = RegionSelector(exclusions: exclusions) { _ in }
+        let selector = RegionSelector { _ in }
         var results: [SavedRegion?] = []
         selector.open(on: [display], startingWith: nil) { results.append($0) }
-        #expect(selector.isOpen && exclusions.windowIDs.count == 1)
+        #expect(selector.isOpen)
         selector.views[0].keyDown(with: try key(53, "\u{1b}"))
         #expect(results == [nil])
-        #expect(!selector.isOpen && exclusions.windowIDs.isEmpty)
+        #expect(!selector.isOpen && selector.views.isEmpty)
     }
 
     @Test func returnTakesTheLastRegion() throws {
         let region = SavedRegion(displayUUID: "main", rect: CGRect(x: 10, y: 20, width: 300, height: 200))
-        let selector = RegionSelector(exclusions: CaptureExclusions()) { _ in }
+        let selector = RegionSelector { _ in }
         var results: [SavedRegion?] = []
         selector.open(on: [display], startingWith: region) { results.append($0) }
         selector.views[0].keyDown(with: try key(36, "\r"))
@@ -126,7 +125,7 @@ import Testing
     private struct Catalog: TargetCatalog {
         var list: [RecordableWindow]
         func windows() async throws -> [RecordableWindow] { list }
-        func thumbnail(of target: CaptureTarget, excluding windowIDs: [CGWindowID]) async -> CGImage? { nil }
+        func thumbnail(of target: CaptureTarget, showing windowIDs: [CGWindowID]) async -> CGImage? { nil }
     }
 
     private func display(_ id: CGDirectDisplayID, x: CGFloat = 0) -> RecordableDisplay {
@@ -219,6 +218,54 @@ import Testing
     @Test func timerShowsHoursOnlyWhenNeeded() {
         #expect(RecordingTimer.text(65) == "01:05")
         #expect(RecordingTimer.text(3725) == "1:02:05")
+    }
+
+    @Test func onlyVisibleStutterIsReported() {
+        func isStuttering(written: Int, repeated: Int, dropped: Int) -> Bool {
+            var later = RecordingStatistics()
+            later.framesWritten = 1000 + written
+            later.framesRepeated = 1000 + repeated
+            later.framesDropped = 100 + dropped
+            var earlier = RecordingStatistics()
+            (earlier.framesWritten, earlier.framesRepeated, earlier.framesDropped) = (1000, 1000, 100)
+            return RecordingCoordinator.isStuttering(from: earlier, to: later)
+        }
+        #expect(!isStuttering(written: 0, repeated: 5, dropped: 1), "a still slide")
+        #expect(!isStuttering(written: 20, repeated: 120, dropped: 6), "repeated frames count as shown")
+        #expect(!isStuttering(written: 150, repeated: 0, dropped: 6))
+        #expect(isStuttering(written: 140, repeated: 0, dropped: 10))
+    }
+
+    @Test func aRecordingThatEndedEarlySaysOnlyWhatIsTrue() {
+        func message(_ error: RecordingError, isDisplayGone: Bool = false) -> String? {
+            RecordingCoordinator.notice(for: .ended(error), isDisplayGone: isDisplayGone)?.message
+        }
+        #expect(message(.targetUnavailable)?.contains("went away") == true)
+        #expect(message(.captureStopped("x"), isDisplayGone: true)?.contains("went away") == true)
+        #expect(message(.captureStopped("x"))?.contains("went away") == false)
+        #expect(message(.captureStoppedByUser) == nil)
+    }
+
+    @Test func thePickersReasonGoesAwayWithAnotherChoice() throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let services = AppServices(
+            configuration: try LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path])
+        )
+        var environment = RecordingEnvironment.standard(for: services.configuration)
+        environment.orderFront = { _ in }
+        let recording = RecordingCoordinator(services: services, environment: environment)
+        let picker = recording.picker
+        defer { picker.close() }
+        picker.show(reason: "Not connected")
+        #expect(picker.reason == "Not connected")
+        picker.tab = .window
+        #expect(picker.reason == nil)
+        picker.close()
+        picker.show(reason: "Not connected")
+        picker.choose(SampleTargetCatalog().sampleWindows[0])
+        #expect(picker.reason == nil)
     }
 
     @Test func everySymbolExists() {

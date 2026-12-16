@@ -24,24 +24,21 @@ final class FixItWindow {
 
     @ObservationIgnored private(set) var panel: RecordingPanel?
     @ObservationIgnored private var watching: Task<Void, Never>?
-    @ObservationIgnored private let exclusions: CaptureExclusions
+    @ObservationIgnored private(set) var actions: Actions?
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
-    init(exclusions: CaptureExclusions, orderFront: @escaping @MainActor (NSWindow) -> Void) {
-        self.exclusions = exclusions
-        self.orderFront = orderFront
-    }
+    init(orderFront: @escaping @MainActor (NSWindow) -> Void) { self.orderFront = orderFront }
 
     func show(_ problems: [PreflightProblem], goal: String, actions: Actions) {
         close()
         self.problems = problems
         self.goal = goal
+        self.actions = actions
         open = problems
         let panel = RecordingPanel(.titled, title: "Before You Can Record", level: .floating)
         panel.setContent(FixItView(window: self, actions: actions))
         panel.onCancel = { [weak self] in self?.close() }
         panel.center()
-        exclusions.add(panel)
         self.panel = panel
         orderFront(panel)
         if panel.isVisible { panel.makeKey() }
@@ -67,9 +64,9 @@ final class FixItWindow {
     func close() {
         watching?.cancel()
         watching = nil
+        actions = nil
         guard let panel else { return }
         self.panel = nil
-        exclusions.remove(panel)
         panel.close()
     }
 }

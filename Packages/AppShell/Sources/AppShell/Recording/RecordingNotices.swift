@@ -23,18 +23,19 @@ final class RecordingNotices {
     private(set) var notices: [RecordingNotice] = []
     let panel: RecordingPanel
     private var expiry: [String: Task<Void, Never>] = [:]
-    private let exclusions: CaptureExclusions
+    private let displays: @MainActor () -> [RecordableDisplay]
     private let orderFront: @MainActor (NSWindow) -> Void
     var lifetime = Duration.seconds(8)
-    /// Where notices appear; nil for the main display.
-    var area: CGRect?
+    /// `RecordableDisplay.uuid` of the display that shows the notices. The main display takes over while it is gone.
+    var displayUUID: String?
 
-    init(exclusions: CaptureExclusions, orderFront: @escaping @MainActor (NSWindow) -> Void) {
-        self.exclusions = exclusions
+    init(
+        displays: @escaping @MainActor () -> [RecordableDisplay],
+        orderFront: @escaping @MainActor (NSWindow) -> Void
+    ) {
+        self.displays = displays
         self.orderFront = orderFront
-        // Made and registered before any recording, so that not even one frame shows it.
         panel = RecordingPanel(.floating, title: "Chalkcast Notice")
-        exclusions.add(panel)
     }
 
     isolated deinit {
@@ -64,7 +65,8 @@ final class RecordingNotices {
 
     func removeAll() { for notice in notices { remove(notice.id) } }
 
-    private func update() {
+    /// Call this also when displays were connected or disconnected.
+    func update() {
         guard !notices.isEmpty else { return panel.orderOut(nil) }
         panel.setContent(
             RecordingNoticeList(notices: notices) { [weak self] notice, isAction in
@@ -72,12 +74,13 @@ final class RecordingNotices {
                 if isAction { notice.action() }
             }
         )
-        guard let area = area ?? NSScreen.screens.first?.visibleFrame else { return }
+        let displays = displays()
+        let display = displays.first { $0.uuid == displayUUID } ?? displays.first
+        guard let area = display?.visibleFrame else { return }
         panel.setFrameOrigin(
             CGPoint(x: area.maxX - panel.frame.width - 8, y: area.maxY - panel.frame.height - 8)
         )
         orderFront(panel)
-        exclusions.add(panel)
     }
 }
 

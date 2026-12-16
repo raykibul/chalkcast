@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A question with a few buttons. `NSAlert` would appear in the video and block the main thread while recording.
+/// A question with a few buttons. `NSAlert` would block the main thread while recording.
 struct RecordingDialog {
     struct Button {
         enum Role { case normal, preferred, cancel, destructive }
@@ -22,14 +22,11 @@ struct RecordingDialog {
 final class RecordingDialogPresenter {
     private(set) var dialog: RecordingDialog?
     let panel: RecordingPanel
-    private let exclusions: CaptureExclusions
     private let orderFront: @MainActor (NSWindow) -> Void
 
-    init(exclusions: CaptureExclusions, orderFront: @escaping @MainActor (NSWindow) -> Void) {
-        self.exclusions = exclusions
+    init(orderFront: @escaping @MainActor (NSWindow) -> Void) {
         self.orderFront = orderFront
         panel = RecordingPanel(.floating, title: "Chalkcast")
-        exclusions.add(panel)
         panel.onCancel = { [weak self] in self?.cancel() }
     }
 
@@ -50,7 +47,6 @@ final class RecordingDialogPresenter {
             panel.center(on: area, within: area)
         }
         orderFront(panel)
-        exclusions.add(panel)
         if panel.isVisible { panel.makeKey() }
         Accessibility.announce("\(dialog.title) \(dialog.message)")
     }

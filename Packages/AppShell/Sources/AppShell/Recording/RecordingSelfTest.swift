@@ -8,11 +8,11 @@ extension RecordingCoordinator {
     /// Uses every window and the whole flow in the running app. With `--real-screen` it also proves which windows end up
     /// in the video, recording nothing but a backdrop of its own.
     func runSelfTest(_ test: SelfTest) async throws {
-        let settings = services.settings
+        guard let services else { return }
         settings.qualityPreset = QualityPreset.small.rawValue
         settings.countdown = .three
 
-        if services.permissions.status(for: .screenRecording) != .granted { await testFixIt(test) }
+        if services.permissions.status(for: .screenRecording) != .granted { await testFixIt(test, services) }
         _ = await services.permissions.request(.screenRecording)
         _ = await services.permissions.request(.microphone)
         guard services.permissions.status(for: .screenRecording) == .granted else {
@@ -20,12 +20,13 @@ extension RecordingCoordinator {
             return
         }
 
-        await testPicker(test)
-        await testRegionSelector(test)
+        // With the real screen the pictures in the picker would show private windows.
+        if !services.configuration.usesRealScreen { await testPicker(test, services) }
+        await testRegionSelector(test, showsPicker: !services.configuration.usesRealScreen)
         if services.configuration.usesRealScreen {
-            try await testVisibility(test)
+            try await testVisibility(test, services)
         } else {
-            try await testFlow(test)
+            try await testFlow(test, services)
         }
         await testMessages(test)
         await test.snapshot(
@@ -34,27 +35,34 @@ extension RecordingCoordinator {
         )
     }
 
-    private func testFixIt(_ test: SelfTest) async {
+    private func testFixIt(_ test: SelfTest, _ services: AppServices) async {
+        services.annotation.toggleWhiteboard()
         toggle()
         await test.check("missing permission opens the fix-it window") { fixIt.panel?.isVisible == true }
+        await test.check("a full-screen whiteboard does not cover it") {
+            !services.annotation.whiteboard.isVisible && fixIt.panel?.occlusionState.contains(.visible) == true
+        }
         test.check("did not start", phase == .notRecording)
         if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it") }
         fixIt.update(to: [.microphoneAccess(canAsk: false)])
         if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it-microphone") }
         fixIt.close()
-        await test.snapshot(bar, as: "bar-idle")
+        await test.snapshot(Self.bar(services), as: "bar-idle")
     }
 
-    private var bar: some View { ControlBarView(services: services).padding(8) }
+    private static func bar(_ services: AppServices) -> some View { ControlBarView(services: services).padding(8) }
 
-    private func testPicker(_ test: SelfTest) async {
-        // With the real screen the previews would show private windows.
-        guard !services.configuration.usesRealScreen else { return }
+    private func testPicker(_ test: SelfTest, _ services: AppServices) async {
+        services.annotation.toggleWhiteboard()
         picker.show(reason: "The display you recorded last is not connected.")
+        await test.check("a full-screen whiteboard does not cover the picker") {
+            !services.annotation.whiteboard.isVisible && picker.panel?.occlusionState.contains(.visible) == true
+        }
+        if let view = picker.panel?.contentView { await test.snapshot(view, as: "picker-reason") }
         for tab in TargetPickerWindow.Tab.allCases {
             picker.tab = tab
             await picker.loaded()
-            if tab == .window, case .loaded(let list) = picker.windows, let first = list.first { targets.choose(first) }
+            if tab == .window, case .loaded(let list) = picker.windows, let first = list.first { picker.choose(first) }
             if let view = picker.panel?.contentView {
                 await test.snapshot(view, as: "picker-\(tab.rawValue.lowercased())")
             }
@@ -64,7 +72,7 @@ extension RecordingCoordinator {
     }
 
     /// The selector covers the screen, so it is open for moments only, and closes itself whatever happens here.
-    private func testRegionSelector(_ test: SelfTest) async {
+    private func testRegionSelector(_ test: SelfTest, showsPicker: Bool) async {
         guard let display = targets.displays.first else { return test.check("a display", false) }
         let region = SavedRegion(displayUUID: display.uuid, rect: CGRect(x: 200, y: 160, width: 640, height: 400))
         var results: [SavedRegion?] = []
@@ -78,7 +86,7 @@ extension RecordingCoordinator {
         guardian.cancel()
         test.check("cancelled region leaves no window", results == [nil] && !regionSelector.isOpen)
         targets.choose(region)
-        if !services.configuration.usesRealScreen {
+        if showsPicker {
             picker.show()
             await picker.loaded()
             if let view = picker.panel?.contentView { await test.snapshot(view, as: "picker-area-chosen") }
@@ -87,8 +95,19 @@ extension RecordingCoordinator {
         targets.choose(display)
     }
 
-    private func testFlow(_ test: SelfTest) async throws {
+    private func testFlow(_ test: SelfTest, _ services: AppServices) async throws {
+        func isRecorded(_ window: NSWindow?) -> Bool {
+            window.map { recordedWindows.windowIDs.contains(CGWindowID($0.windowNumber)) } ?? false
+        }
+        services.annotation.toggleWhiteboard()
+        test.check("viewers see the whiteboard", isRecorded(services.annotation.whiteboard.panel))
+        services.annotation.toggleWhiteboard()
         services.annotation.setMode(.draw)
+        test.check(
+            "and the drawing overlay",
+            services.annotation.surfaces.values.compactMap(\.panel).contains { isRecorded($0) }
+        )
+        test.check("but not the control bar", !isRecorded(services.controlBar.panel))
         toggle()
         await test.check("countdown starts") { phase == .countdown && countdown.panel.isVisible }
         if let view = countdown.panel.contentView { await test.snapshot(view, as: "countdown") }
@@ -101,16 +120,14 @@ extension RecordingCoordinator {
         services.annotation.setMode(.idle)
         await test.check("timer runs", within: .seconds(4)) { elapsedSeconds >= 2 }
         test.check("level arrives", meter.loudness > 0)
-        await test.snapshot(bar, as: "bar-recording")
+        await test.snapshot(Self.bar(services), as: "bar-recording")
         togglePause()
-        await test.snapshot(bar, as: "bar-paused")
+        await test.snapshot(Self.bar(services), as: "bar-paused")
         if let panel = services.controlBar.panel {
             test.check("the bar has the commands", await test.click("More recording commands", in: panel))
             let popup = panel.childWindows?.first
             test.check("they open in a popup", popup != nil)
             if let popup, let view = popup.contentView {
-                let id = CGWindowID(popup.windowNumber)
-                test.check("the popup is hidden", services.captureExclusions.windowIDs.contains(id))
                 await test.snapshot(view, as: "commands")
                 test.check("discard from the bar", await test.click("Discard Recording…", in: popup))
                 test.check("asks first", dialog.panel.isVisible && isRecording)
@@ -147,9 +164,8 @@ extension RecordingCoordinator {
     // MARK: What is in the video
 
     /// Records a small backdrop window with other windows on it, and looks for each of them in the file.
-    private func testVisibility(_ test: SelfTest) async throws {
+    private func testVisibility(_ test: SelfTest, _ services: AppServices) async throws {
         guard let display = targets.displays.first else { return test.check("a display", false) }
-        let settings = services.settings
         settings.countdown = .off
         settings.showsCursor = false
         settings.highlightsClicks = true
@@ -160,6 +176,8 @@ extension RecordingCoordinator {
         func spot(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
             display.appKitRect(of: CGRect(x: x, y: y, width: 0, height: 0)).origin
         }
+        // Like every window of Chalkcast, it would be left out of the video, and the user's screen recorded instead.
+        recordedWindows.add(backdrop)
         backdrop.orderFrontRegardless()
         let barOrigin = services.controlBar.panel?.frame.origin
         defer {
@@ -169,6 +187,9 @@ extension RecordingCoordinator {
             if let barOrigin { services.controlBar.panel?.setFrameOrigin(barOrigin) }
         }
         services.controlBar.panel?.setFrameOrigin(spot(330, 280))
+        guard try await isCovered(area, on: display, by: backdrop) else {
+            return test.check("the backdrop covers the user's screen", false)
+        }
         test.check("control bar is on the backdrop", services.controlBar.panel?.isVisible == true)
         services.annotation.pick(.pen)
         services.annotation.pick(.palette(0))
@@ -190,23 +211,47 @@ extension RecordingCoordinator {
         guard phase == .recording else { return cancelStart() }
         test.check("microphone stays off", !recordsMicrophone)
         try await Task.sleep(for: .seconds(1))
-        let shownAt = elapsedSeconds
-        // Never on screen before in this process: the hardest case for keeping it out of every frame.
-        notices.area = CGRect(origin: spot(560, 480), size: .zero).insetBy(dx: -200, dy: -60)
+        // None of these was on screen before in this process: the hardest case for keeping them out of every frame.
         notices.post(RecordingProblem.microphoneSilent.notice)
+        notices.panel.setFrameTopLeftPoint(spot(396, 428))
         countdown.panel.setContent(Color.green.frame(width: 160, height: 120))
         countdown.panel.setFrameOrigin(spot(680, 560))
         countdown.panel.orderFrontRegardless()
         if let panel = services.controlBar.panel { _ = await test.click("More recording commands", in: panel) }
-        for _ in 0..<4 {
-            clicks.showRing(at: spot(240, 540))
-            try await Task.sleep(for: .milliseconds(500))
-        }
-        // Otherwise their absence from the video would prove nothing.
         let popup = services.controlBar.panel?.childWindows?.first
         for window in [services.controlBar.panel, popup, notices.panel, countdown.panel] {
             test.check("on screen: \(window?.title ?? "missing")", window?.isVisible == true && window?.alphaValue == 1)
         }
+        // Stands in for the camera bubble, switched on while recording.
+        let bubble = RecordingPanel(.clickThrough, title: "Self-Test Bubble", level: .cameraBubble)
+        defer { bubble.close() }
+        bubble.contentView = Self.colored(red: 0, green: 0, blue: 1)
+        bubble.setFrame(CGRect(origin: spot(140, 400), size: CGSize(width: 100, height: 100)), display: true)
+        recordedWindows.add(bubble)
+        bubble.orderFrontRegardless()
+
+        let owner = RecordingPanel(.floating, title: "Self-Test Tooltip")
+        defer { owner.close() }
+        owner.contentView = Self.colored(red: 1, green: 0, blue: 1)
+        owner.setFrame(CGRect(origin: spot(560, 400), size: CGSize(width: 50, height: 40)), display: true)
+        owner.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(200))
+        let toolTip = await Self.showToolTip(in: owner)
+        toolTip?.setFrameTopLeftPoint(spot(560, 330))
+        test.check("on screen: a tooltip", toolTip?.isVisible == true)
+        let menu = TestMenu()
+        menu.open(at: spot(300, 310))
+        for _ in 0..<4 {
+            clicks.showRing(at: spot(240, 540))
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        test.check("on screen: a menu", Self.isMenuOnScreen(over: area))
+        let picture = try await environment.takePicture(
+            .region(display.id, area),
+            Array(recordedWindows.windowIDs)
+        )
+        menu.close()
+        toolTip?.orderOut(nil)
         countdown.panel.orderOut(nil)
         stopRecording()
         await test.check("real recording stops", within: .seconds(10)) { phase == .notRecording }
@@ -214,10 +259,14 @@ extension RecordingCoordinator {
         guard let file = lastRecording else { return test.check("a file", false) }
 
         let frames = try await VideoProbe.frames(of: file.url)
-        let scale = file.videoSize.width / area.width
+        // What a screenshot shows goes through the same checks.
+        let all = frames + [VideoProbe.Frame(picture)].compactMap(\.self)
         func share(_ rect: CGRect, _ matches: (VideoProbe.Color) -> Bool) -> [Double] {
             let local = rect.offsetBy(dx: -area.minX, dy: -area.minY)
-            return frames.map { $0.share(of: local.applying(.init(scaleX: scale, y: scale)), matches) }
+            return all.map { frame in
+                let scale = CGFloat(frame.image.width) / area.width
+                return frame.share(of: local.applying(.init(scaleX: scale, y: scale)), matches)
+            }
         }
         let isBackdrop: (VideoProbe.Color) -> Bool = { $0.isNear(red: 0.5, green: 0.5, blue: 0.5) }
         let barRect = CGRect(x: 320, y: 215, width: 590, height: 80)
@@ -227,12 +276,21 @@ extension RecordingCoordinator {
         let drawingRect = CGRect(x: 180, y: 227, width: 90, height: 6)
         let ringRect = CGRect(x: 200, y: 500, width: 80, height: 80)
         func worst(_ values: [Double]) -> Double { values.min() ?? 0 }
-        test.check("enough frames", frames.count > 20, "\(frames.count), notice shown at \(shownAt) s")
+        test.check("enough frames", frames.count > 60 && all.count == frames.count + 1, "\(frames.count)")
         let drawingShare = worst(share(drawingRect) { $0.red > 0.6 && $0.green < 0.4 })
         test.check("a drawing is in every frame", drawingShare > 0.95, "\(drawingShare)")
         let ringFrames = share(ringRect) { $0.red > 0.6 && $0.green > 0.5 && $0.blue < 0.45 }.count { $0 > 0.05 }
         test.check("click rings are in the video", ringFrames >= 8, "\(ringFrames) frames")
+        let bubbleShares = share(CGRect(x: 150, y: 310, width: 80, height: 80)) { $0.blue > 0.6 && $0.red < 0.4 }
+        let withoutBubble = bubbleShares.drop { $0 < 0.95 }.count { $0 < 0.95 }
+        test.check(
+            "a bubble switched on while recording stays in the video",
+            bubbleShares.count { $0 > 0.95 } > 40 && withoutBubble == 0,
+            "in \(bubbleShares.count { $0 > 0.95 }) of \(bubbleShares.count) frames"
+        )
         for (name, rect) in [
+            ("menu", CGRect(x: 300, y: 310, width: 80, height: 60)),
+            ("tooltip", CGRect(x: 560, y: 330, width: 50, height: 70)),
             ("control bar", barRect), ("popup", popupRect), ("notice", noticeRect), ("countdown", countdownRect),
         ] {
             let values = share(rect, isBackdrop)
@@ -243,16 +301,94 @@ extension RecordingCoordinator {
         try FileManager.default.removeItem(at: file.url)
     }
 
+    /// Takes a picture that is not kept, with only the backdrop of all Chalkcast's windows.
+    private func isCovered(_ area: CGRect, on display: RecordableDisplay, by backdrop: NSWindow) async throws -> Bool {
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(200))
+            let target = CaptureTarget.region(display.id, area)
+            let picture = try await environment.takePicture(target, [CGWindowID(backdrop.windowNumber)])
+            let frame = VideoProbe.Frame(picture)
+            let whole = CGRect(x: 0, y: 0, width: picture.width, height: picture.height)
+            let share = frame?.share(of: whole) { $0.isNear(red: 0.5, green: 0.5, blue: 0.5) } ?? 0
+            if share > 0.999 { return true }
+        }
+        return false
+    }
+
     private static func backdrop(frame: CGRect) -> NSWindow {
         let level = NSWindow.Level(rawValue: NSWindow.Level.drawingOverlay.rawValue - 1)
         let panel = RecordingPanel(.clickThrough, title: "Self-Test", level: level)
-        let view = NSView()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = CGColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
-        panel.contentView = view
+        panel.contentView = colored(red: 0.5, green: 0.5, blue: 0.5)
         panel.setFrame(frame, display: true)
         return panel
     }
+
+    private static func colored(red: CGFloat, green: CGFloat, blue: CGFloat) -> NSView {
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = CGColor(srgbRed: red, green: green, blue: blue, alpha: 1)
+        return view
+    }
+
+    /// Makes AppKit show a real tooltip by telling it that the pointer rests on `window`.
+    private static func showToolTip(in window: NSWindow) async -> NSWindow? {
+        guard let view = window.contentView else { return nil }
+        view.toolTip = "A tooltip"
+        for area in view.trackingAreas {
+            let event = NSEvent.enterExitEvent(
+                with: .mouseEntered,
+                location: CGPoint(x: 20, y: 20),
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()),
+                userData: nil
+            )
+            _ = (area.owner as? NSObject)?.perform(#selector(NSResponder.mouseEntered(with:)), with: event)
+        }
+        for _ in 0..<60 {
+            try? await Task.sleep(for: .milliseconds(50))
+            if let found = NSApp.windows.first(where: { $0.isVisible && $0.className.contains("ToolTip") }) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    private static func isMenuOnScreen(over area: CGRect) -> Bool {
+        let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { window in
+            guard window[kCGWindowOwnerPID as String] as? Int32 == ProcessInfo.processInfo.processIdentifier,
+                window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)),
+                let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                let frame = CGRect(dictionaryRepresentation: bounds)
+            else { return false }
+            return frame.intersects(area)
+        }
+    }
+}
+
+/// A real menu that closes itself whatever happens to the test.
+@MainActor
+private final class TestMenu {
+    private let menu = NSMenu()
+
+    init() {
+        for title in ["First", "Second", "Third"] { menu.addItem(withTitle: title, action: nil, keyEquivalent: "") }
+    }
+
+    func open(at point: CGPoint) {
+        // Not from the caller's task: the main queue would stand still until the menu closes.
+        RunLoop.main.perform { MainActor.assumeIsolated { _ = self.menu.popUp(positioning: nil, at: point, in: nil) } }
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            close()
+        }
+    }
+
+    func close() { menu.cancelTracking() }
 }
 
 /// Reads colors from the frames of a movie.
@@ -331,6 +467,7 @@ private enum VideoProbe {
 
 extension OnboardingController {
     func runSelfTest(_ test: SelfTest) async throws {
+        guard let services else { return }
         show()
         test.check("window opens", window?.isVisible == true)
         for step in Step.allCases {

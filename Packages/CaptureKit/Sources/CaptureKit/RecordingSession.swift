@@ -11,8 +11,9 @@ import Foundation
 ///     await session.pause(); await session.resume()
 ///     let recording = try await session.stop()
 ///
-/// When recording ends by itself (display unplugged, disk error), the file is finalized right away, `events` ends with
-/// `.stopped(error)`, and `stop()` returns the saved file. Keep the session until `stop()` or `cancel()` has returned.
+/// When recording ends by itself (display unplugged, disk error), the file is finalized right away, `events` sends
+/// `.finishing(error)` at once and ends with `.stopped(error)`, and `stop()` returns the saved file. Keep the session
+/// until `stop()` or `cancel()` has returned.
 /// Saving a long recording takes a few seconds, on slow disks more, so show that it is being saved. Wait for `stop()`
 /// before letting the app quit; if that is impossible, `RecordingRecovery` finds the file next time.
 public actor RecordingSession {
@@ -212,9 +213,9 @@ public actor RecordingSession {
         }
     }
 
-    /// Changes which windows are hidden from the video, for example after opening the settings window.
-    public func updateExcludedWindows(_ ids: [CGWindowID]) async throws {
-        try await source.updateExcludedWindows(ids)
+    /// Changes which windows of this app are in the video, for example when the camera bubble is switched on.
+    public func updateVisibleWindows(_ ids: [CGWindowID]) async throws {
+        try await source.updateVisibleWindows(ids)
     }
 
     private var endError: RecordingError? {
@@ -462,6 +463,7 @@ public actor RecordingSession {
         if case .recording = state, unseededStart != nil { recordedFrame = latestFrame }
         timeline.close(at: now)
         state = .finishing
+        eventSink.yield(.finishing(error))
         requestedStart = nil
         ticker?.cancel()
         let size = writer.map { RecordingFiles.size(of: $0.url) } ?? 0

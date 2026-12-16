@@ -24,8 +24,13 @@ final class TargetPickerWindow {
     }
 
     var tab = Tab.screen {
-        didSet { if tab != oldValue { reload() } }
+        didSet {
+            guard tab != oldValue else { return }
+            reason = nil
+            reload()
+        }
     }
+    /// Why the teacher has to choose again. Gone as soon as they do something about it.
     private(set) var reason: String?
     private(set) var windows = Windows.loading
     private(set) var thumbnails: [String: CGImage] = [:]
@@ -33,21 +38,26 @@ final class TargetPickerWindow {
 
     @ObservationIgnored private(set) var panel: RecordingPanel?
     @ObservationIgnored private var loading: Task<Void, Never>?
-    @ObservationIgnored private unowned let services: AppServices
-    @ObservationIgnored private unowned let recording: RecordingCoordinator
+    /// Both can be gone while pictures are still being made.
+    @ObservationIgnored private weak var services: AppServices?
+    @ObservationIgnored private weak var recording: RecordingCoordinator?
+    @ObservationIgnored private let settings: SettingsStore
+    @ObservationIgnored private let recordedWindows: RecordedWindows
+    let targets: RecordingTargets
 
-    init(services: AppServices, recording: RecordingCoordinator) {
+    init(services: AppServices?, recording: RecordingCoordinator) {
         self.services = services
         self.recording = recording
+        settings = recording.settings
+        recordedWindows = recording.recordedWindows
+        targets = recording.targets
     }
 
-    var targets: RecordingTargets { recording.targets }
-    var region: SavedRegion? { services.settings.lastRegion }
+    var region: SavedRegion? { settings.lastRegion }
 
     /// `reason` tells why the teacher has to choose again.
     func show(reason: String? = nil) {
-        guard recording.phase == .notRecording else { return }
-        self.reason = reason
+        guard let services, let recording, recording.phase == .notRecording else { return }
         targets.refreshDisplays()
         tab =
             switch targets.choice {
@@ -55,22 +65,21 @@ final class TargetPickerWindow {
             case .region: .region
             case .display, nil: .screen
             }
+        self.reason = reason
         if panel == nil {
             let panel = RecordingPanel(.titled, title: "Choose What to Record", level: .floating)
             panel.setContent(TargetPickerView(picker: self, services: services, recording: recording))
             panel.onCancel = { [weak self] in self?.close() }
             panel.center()
-            services.captureExclusions.add(panel)
             self.panel = panel
         }
-        // The drawing overlay would catch the clicks meant for this window.
-        if services.state.annotationMode == .draw { services.annotation.setMode(.pointer) }
+        services.annotation.uncoverWindows()
         present()
         reload()
     }
 
     private func present() {
-        guard let panel else { return }
+        guard let panel, let recording else { return }
         recording.environment.orderFront(panel)
         if panel.isVisible { panel.makeKey() }
     }
@@ -81,7 +90,6 @@ final class TargetPickerWindow {
         guard let panel else { return }
         self.panel = nil
         thumbnails = [:]
-        services.captureExclusions.remove(panel)
         panel.close()
     }
 
@@ -94,11 +102,11 @@ final class TargetPickerWindow {
     func loaded() async { await loading?.value }
 
     private func load() async {
-        let excluded = Array(services.captureExclusions.windowIDs)
+        let visible = Array(recordedWindows.windowIDs)
         switch tab {
         case .screen, .region:
             for display in targets.displays {
-                let image = await targets.catalog.thumbnail(of: .display(display.id), excluding: excluded)
+                let image = await targets.catalog.thumbnail(of: .display(display.id), showing: visible)
                 guard !Task.isCancelled else { return }
                 thumbnails[display.uuid] = image
             }
@@ -112,7 +120,7 @@ final class TargetPickerWindow {
                     icons[window.bundleIdentifier] = app.map { NSWorkspace.shared.icon(forFile: $0.path) }
                 }
                 for window in list {
-                    let image = await targets.catalog.thumbnail(of: .window(window.id), excluding: [])
+                    let image = await targets.catalog.thumbnail(of: .window(window.id), showing: [])
                     guard !Task.isCancelled else { return }
                     thumbnails["\(window.id)"] = image
                 }
@@ -137,21 +145,34 @@ final class TargetPickerWindow {
         }
     }
 
+    func choose(_ display: RecordableDisplay) {
+        targets.choose(display)
+        reason = nil
+    }
+
+    func choose(_ window: RecordableWindow) {
+        targets.choose(window)
+        reason = nil
+    }
+
+    func choose(_ region: SavedRegion) {
+        targets.choose(region)
+        reason = nil
+    }
+
     func selectRegion() {
+        guard let recording else { return }
         panel?.orderOut(nil)
         recording.regionSelector.open(on: targets.displays, startingWith: region) { [weak self] chosen in
             guard let self else { return }
-            if let chosen {
-                targets.choose(chosen)
-                reason = nil
-            }
+            if let chosen { choose(chosen) }
             present()
         }
     }
 
     func start() {
         close()
-        recording.startRecording()
+        recording?.startRecording()
     }
 }
 
@@ -205,7 +226,7 @@ struct TargetPickerView: View {
                         placeholder: "display",
                         isSelected: isSelected(display)
                     ) {
-                        picker.targets.choose(display)
+                        picker.choose(display)
                     }
                 }
             }
@@ -256,7 +277,7 @@ struct TargetPickerView: View {
                             placeholder: "macwindow",
                             isSelected: picker.targets.choice == .window && picker.targets.window?.id == window.id
                         ) {
-                            picker.targets.choose(window)
+                            picker.choose(window)
                         }
                     }
                 }
@@ -281,12 +302,12 @@ struct TargetPickerView: View {
                         .padding(-5)
                 }
                 .frame(maxWidth: 360, maxHeight: 190)
-                .onTapGesture { picker.targets.choose(region) }
+                .onTapGesture { picker.choose(region) }
                 .accessibilityElement()
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Last area")
                 .accessibilityValue(picker.targets.choice == .region ? "Selected" : "")
-                .accessibilityAction { picker.targets.choose(region) }
+                .accessibilityAction { picker.choose(region) }
                 Text("\(Int(region.rect.width)) × \(Int(region.rect.height)) on \(display.name)")
                     .font(.callout)
                     .foregroundStyle(.secondary)

@@ -29,20 +29,25 @@ final class OnboardingController: FeatureCoordinator {
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var closeObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var reopensAfterQuitting = false
-    @ObservationIgnored unowned let services: AppServices
+    /// Can be gone while macOS still asks for a permission.
+    @ObservationIgnored private(set) weak var services: AppServices?
+    @ObservationIgnored let permissions: PermissionsManager
+    @ObservationIgnored private let settings: SettingsStore
+    @ObservationIgnored private let isSelfTest: Bool
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
     init(services: AppServices, orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) })
     {
         self.services = services
+        permissions = services.permissions
+        settings = services.settings
+        isSelfTest = services.configuration.selfTestFolder != nil
         self.orderFront = orderFront
     }
 
-    var permissions: PermissionsManager { services.permissions }
-
     func start() {
         // A self-test shows this window itself.
-        guard services.configuration.selfTestFolder == nil, !services.settings.hasCompletedOnboarding else { return }
+        guard !isSelfTest, !settings.hasCompletedOnboarding else { return }
         show()
     }
 
@@ -57,6 +62,8 @@ final class OnboardingController: FeatureCoordinator {
     // MARK: Window
 
     func show() {
+        guard let services else { return }
+        services.annotation.uncoverWindows()
         permissions.refresh()
         if window == nil {
             step = firstStep
@@ -78,7 +85,6 @@ final class OnboardingController: FeatureCoordinator {
             window.contentView = host
             window.setContentSize(CGSize(width: 540, height: 460))
             window.center()
-            services.captureExclusions.add(window)
             closeObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.willCloseNotification,
                 object: window,
@@ -109,9 +115,8 @@ final class OnboardingController: FeatureCoordinator {
         watching = nil
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
-        if let window { services.captureExclusions.remove(window) }
         window = nil
-        if !reopensAfterQuitting { services.settings.hasCompletedOnboarding = true }
+        if !reopensAfterQuitting { settings.hasCompletedOnboarding = true }
     }
 
     func finish() { window?.close() }
@@ -144,6 +149,6 @@ final class OnboardingController: FeatureCoordinator {
     /// Saves a running recording, quits, and opens the app again.
     func quitAndReopen() {
         reopensAfterQuitting = true
-        services.quit()
+        services?.quit()
     }
 }

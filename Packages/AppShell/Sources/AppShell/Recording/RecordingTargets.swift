@@ -64,8 +64,8 @@ extension RecordableWindow {
 @MainActor
 protocol TargetCatalog {
     func windows() async throws -> [RecordableWindow]
-    /// Nil when there is no picture, for example without permission.
-    func thumbnail(of target: CaptureTarget, excluding windowIDs: [CGWindowID]) async -> CGImage?
+    /// With only these windows of Chalkcast. Nil when there is no picture, for example without permission.
+    func thumbnail(of target: CaptureTarget, showing windowIDs: [CGWindowID]) async -> CGImage?
 }
 
 struct ScreenTargetCatalog: TargetCatalog {
@@ -75,8 +75,8 @@ struct ScreenTargetCatalog: TargetCatalog {
         try await ShareableContent.windows().map(RecordableWindow.init)
     }
 
-    func thumbnail(of target: CaptureTarget, excluding windowIDs: [CGWindowID]) async -> CGImage? {
-        guard let image = try? await Screenshotter.capture(target, excludedWindowIDs: windowIDs) else { return nil }
+    func thumbnail(of target: CaptureTarget, showing windowIDs: [CGWindowID]) async -> CGImage? {
+        guard let image = try? await Screenshotter.capture(target, visibleWindowIDs: windowIDs) else { return nil }
         return await Self.scaledDown(image)
     }
 
@@ -130,7 +130,7 @@ struct SampleTargetCatalog: TargetCatalog {
 
     func windows() async throws -> [RecordableWindow] { sampleWindows }
 
-    func thumbnail(of target: CaptureTarget, excluding windowIDs: [CGWindowID]) async -> CGImage? {
+    func thumbnail(of target: CaptureTarget, showing windowIDs: [CGWindowID]) async -> CGImage? {
         switch target {
         case .window(let id):
             let size = sampleWindows.first { $0.id == id }?.frame.size ?? CGSize(width: 480, height: 300)

@@ -83,7 +83,7 @@ private struct MoreButton: View {
 
     var body: some View {
         ControlBarButton("More recording commands", systemImage: "ellipsis", isSelected: isOpen) { isOpen.toggle() }
-            .controlBarPopup(isPresented: $isOpen, exclusions: services.captureExclusions) {
+            .controlBarPopup(isPresented: $isOpen) {
                 RecordingCommands(recording: services.recording) { isOpen = false }
             }
     }

@@ -17,6 +17,9 @@ import Testing
         let services: AppServices
         let recording: RecordingCoordinator
         private(set) var sources: [SyntheticCaptureSource] = []
+        /// Used instead of a generated source.
+        var source: (any CaptureSource)?
+        var displays = [display("main", x: 0)]
         var script = SyntheticCaptureSource.Script()
 
         init(allowed: Bool = true) throws {
@@ -30,21 +33,12 @@ import Testing
             services.settings.qualityPreset = "small"
             var environment = RecordingEnvironment.standard(for: services.configuration)
             environment.orderFront = { _ in }
-            environment.displays = {
-                [
-                    RecordableDisplay(
-                        id: 1,
-                        uuid: "main",
-                        name: "Main",
-                        frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                        visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 870)
-                    )
-                ]
-            }
             environment.countdownBeat = .milliseconds(60)
             environment.diskCheckInterval = .milliseconds(50)
             weak var setup: Setup?
+            environment.displays = { setup?.displays ?? [Self.display("main", x: 0)] }
             environment.makeSource = {
+                if let source = setup?.source { return source }
                 let source = SyntheticCaptureSource(script: setup?.script ?? .init())
                 setup?.sources.append(source)
                 return source
@@ -55,6 +49,16 @@ import Testing
             recording = RecordingCoordinator(services: services, environment: environment)
             setup = self
             script.screenSize = CGSize(width: 320, height: 180)
+        }
+
+        static func display(_ name: String, x: CGFloat) -> RecordableDisplay {
+            RecordableDisplay(
+                id: name == "main" ? 1 : 2,
+                uuid: name,
+                name: name,
+                frame: CGRect(x: x, y: 0, width: 1440, height: 900),
+                visibleFrame: CGRect(x: x, y: 0, width: 1440, height: 870)
+            )
         }
 
         final class Space: Sendable { let free = Mutex<Int64>(50_000_000_000) }
@@ -68,7 +72,9 @@ import Testing
         var library: URL { recording.folder }
 
         func movies() throws -> [String] {
-            try FileManager.default.contentsOfDirectory(atPath: library.path).filter { $0.hasSuffix(".mp4") }
+            // Made by the first recording.
+            guard FileManager.default.fileExists(atPath: library.path) else { return [] }
+            return try FileManager.default.contentsOfDirectory(atPath: library.path).filter { $0.hasSuffix(".mp4") }
         }
 
         func wait(for phase: RecordingPhase) async {
@@ -243,6 +249,7 @@ import Testing
         await setup.wait(for: .notRecording)
         #expect(try setup.movies().count == 1)
         #expect(setup.recording.notices.notices.first?.title == "The recording ended early")
+        #expect(setup.recording.notices.notices.first?.message.contains("went away") == false, "the display is there")
     }
 
     @Test func captureThatEndsDuringTheCountdownStopsTheStart() async throws {
@@ -300,24 +307,139 @@ import Testing
         #expect(try setup.movies().isEmpty)
     }
 
-    @Test func hiddenWindowsFollowTheListWhileRecording() async throws {
+    @Test func aWindowForViewersAppearsWhileRecording() async throws {
+        let setup = try Setup()
+        setup.recording.start()
+        await setup.record()
+        let windows = setup.services.recordedWindows
+        #expect(setup.recording.clicks.panels.count == 3)
+        for panel in setup.recording.clicks.panels {
+            #expect(windows.windowIDs.contains(CGWindowID(panel.windowNumber)), "click rings")
+        }
+        #expect(!windows.windowIDs.contains(CGWindowID(setup.recording.countdown.panel.windowNumber)))
+        let bubble = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
+        bubble.isReleasedWhenClosed = false
+        let id = CGWindowID(bubble.windowNumber)
+        windows.add(bubble)
+        await setup.wait { setup.sources[0].visibleWindowIDs.contains(id) }
+        #expect(Set(setup.sources[0].visibleWindowIDs) == windows.windowIDs)
+        bubble.close()
+        await setup.wait { !setup.sources[0].visibleWindowIDs.contains(id) }
+        #expect(!setup.sources[0].visibleWindowIDs.contains(id))
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func savingIsShownAsSoonAsTheCaptureEndsByItself() async throws {
+        let setup = try Setup()
+        await setup.record(for: .seconds(2))
+        setup.sources[0].fail(with: .captureStopped("test"))
+        await setup.wait { setup.recording.phase != .recording }
+        #expect(setup.recording.phase == .finalizing)
+        #expect(try setup.movies().isEmpty, "the file is not ready yet")
+        await setup.wait(for: .notRecording)
+        #expect(try setup.movies().count == 1)
+    }
+
+    @Test func noticesMoveWhenTheirDisplayIsUnplugged() async throws {
+        let setup = try Setup()
+        let other = Setup.display("other", x: 1440)
+        setup.displays.append(other)
+        setup.recording.targets.choose(other)
+        await setup.record()
+        setup.recording.notices.post(RecordingProblem.microphoneSilent.notice)
+        #expect(other.frame.contains(setup.recording.notices.panel.frame))
+        setup.displays.removeLast()
+        setup.recording.displaysChanged()
+        #expect(setup.displays[0].frame.contains(setup.recording.notices.panel.frame))
+        setup.sources[0].fail(with: .captureStopped("test"))
+        await setup.wait(for: .notRecording)
+        #expect(setup.recording.notices.notices.first?.message.hasPrefix("The screen or window went away") == true)
+        #expect(setup.displays[0].frame.contains(setup.recording.notices.panel.frame))
+    }
+
+    @Test func aRefusalDespiteGrantedPermissionStaysListed() async throws {
+        let setup = try Setup()
+        setup.source = StubbornSource(refusal: .screenRecordingNotPermitted)
+        setup.recording.toggle()
+        await setup.wait { !setup.recording.fixIt.problems.isEmpty }
+        let actions = try #require(setup.recording.fixIt.actions)
+        #expect(await actions.check() == [.screenRecording])
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(setup.recording.fixIt.open == [.screenRecording])
+        actions.request(.screenRecording)
+        #expect(setup.provider.openedSettings == [.screenRecording])
+        setup.recording.fixIt.close()
+    }
+
+    @Test func cancellingAndQuittingDoNotWaitForACaptureThatHangs() async throws {
+        let setup = try Setup()
+        let source = StubbornSource()
+        setup.source = source
+        setup.recording.toggle()
+        await setup.wait { source.isStarting }
+        setup.recording.toggle()
+        await setup.wait(atMost: .seconds(1)) { setup.recording.phase == .notRecording }
+        #expect(setup.recording.phase == .notRecording)
+        let start = ContinuousClock.now
+        #expect(await setup.recording.prepareToQuit())
+        #expect(ContinuousClock.now - start < .seconds(2))
+        source.letGo()
+        await setup.wait { source.stopsAfterStart > 0 }
+        #expect(source.stopsAfterStart > 0, "a stream that started after all is stopped")
+        #expect(try setup.movies().isEmpty)
+    }
+
+    @Test func aFailedSaveIsReportedAlthoughTheNextRecordingRuns() async throws {
         let setup = try Setup()
         await setup.record()
-        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        setup.services.captureExclusions.add(window)
-        setup.recording.start()
-        setup.services.captureExclusions.remove(window)
-        setup.services.captureExclusions.add(window)
-        let id = CGWindowID(window.windowNumber)
-        await setup.wait { setup.sources[0].excludedWindowIDs.contains(id) }
-        #expect(setup.sources[0].excludedWindowIDs.contains(id))
-        // The app's own windows for this feature were on the list from the start.
-        #expect(
-            setup.sources[0].excludedWindowIDs.contains(CGWindowID(setup.recording.countdown.panel.windowNumber))
-        )
+        await setup.recording.offerRecovery(after: RecordingError.writingFailed("test"))
+        #expect(setup.recording.dialog.dialog == nil)
+        #expect(setup.recording.notices.notices.map(\.title) == ["Your last recording could not be saved"])
         #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func quittingWhileSavingOpensNothingUnlessTheAppKeepsRunning() async throws {
+        let setup = try Setup()
+        var opened: [URL] = []
+        setup.recording.openForReview = { opened.append($0) }
+        await setup.record()
+        setup.recording.toggle()
+        #expect(setup.recording.phase == .finalizing)
+        #expect(await setup.recording.prepareToQuit())
+        #expect(try setup.movies().count == 1 && opened.isEmpty)
+        setup.recording.quitWasRefused()
+        #expect(opened == [try #require(setup.recording.lastRecording).url])
+        setup.recording.toggle()
+        #expect(setup.recording.phase == .preparing, "recording works again")
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func aRecordingIsSavedAlthoughTheServicesAreGone() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let provider = SandboxPermissionProvider(usesRealScreen: false)
+        provider.authorizations = [.screenRecording: .granted, .microphone: .granted]
+        var services: AppServices? = AppServices(
+            configuration: try LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path]),
+            permissionProvider: provider
+        )
+        services?.settings.countdown = .off
+        weak let gone = services
+        var environment = RecordingEnvironment.standard(for: try #require(services).configuration)
+        environment.orderFront = { _ in }
+        let recording = RecordingCoordinator(services: try #require(services), environment: environment)
+        recording.targets.choose(try #require(environment.displays().first))
+        recording.toggle()
+        #expect(await eventually { recording.phase == .recording })
+        services = nil
+        #expect(gone == nil)
+        try await Task.sleep(for: .milliseconds(300))
+        recording.picker.show()
+        recording.toggle()
+        #expect(await eventually { recording.phase == .notRecording })
+        #expect(recording.lastRecording != nil)
+        recording.stop()
     }
 
     @Test func interruptedRecordingIsOfferedButNotTheRunningOne() async throws {
@@ -328,7 +450,9 @@ import Testing
 
         // A copy of a file being written is what a crash leaves behind.
         let folder = setup.library.appending(path: ".inprogress")
-        let name = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first)
+        let name = try #require(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.hasSuffix(".mov") }
+        )
         let crashed = folder.appending(path: "2026-01-05 09.30 – Crashed.mov")
         try FileManager.default.copyItem(at: folder.appending(path: name), to: crashed)
         #expect(await setup.recording.prepareToQuit())
@@ -349,4 +473,39 @@ import Testing
         #expect(setup.recording.environment.pasteboard.data(forType: .png) != nil)
         #expect(NSPasteboard.general.changeCount == count)
     }
+}
+
+/// A capture that macOS refuses, or that does not answer until it is let go.
+private final class StubbornSource: CaptureSource {
+    private struct State {
+        var isStarting = false
+        var isFree = false
+        var hasStarted = false
+        var stopsAfterStart = 0
+    }
+
+    private let refusal: RecordingError?
+    private let state = Mutex(State())
+
+    init(refusal: RecordingError? = nil) { self.refusal = refusal }
+
+    var isStarting: Bool { state.withLock { $0.isStarting } }
+    var stopsAfterStart: Int { state.withLock { $0.stopsAfterStart } }
+    func letGo() { state.withLock { $0.isFree = true } }
+
+    func now() -> CMTime { CMClockGetTime(CMClockGetHostTimeClock()) }
+
+    func start(
+        _ configuration: RecordingConfiguration,
+        handler: @escaping @Sendable (CaptureOutput) -> Void
+    ) async throws -> CGSize {
+        if let refusal { throw refusal }
+        state.withLock { $0.isStarting = true }
+        while !state.withLock(\.isFree) { try? await Task.sleep(for: .milliseconds(10)) }
+        state.withLock { $0.hasStarted = true }
+        return CGSize(width: 320, height: 180)
+    }
+
+    func stop() async { state.withLock { if $0.hasStarted { $0.stopsAfterStart += 1 } } }
+    func useDefaultMicrophone() async throws {}
 }
