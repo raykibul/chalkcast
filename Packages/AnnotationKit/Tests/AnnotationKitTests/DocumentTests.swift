@@ -110,6 +110,24 @@ import Testing
         #expect(restored.currentPageIndex == 1)
     }
 
+    @Test func deletingPagesNeverLeavesNone() {
+        let board = WhiteboardDocument()
+        let figures = (0..<3).map { makeFigure(.line, [.zero, point(9, CGFloat($0))]) }
+        for figure in figures {
+            board.goToNextPage()
+            board.currentPage.perform(AddFigures([figure]))
+        }
+        board.goToPreviousPage()
+        board.deleteCurrentPage()
+        #expect(board.pages.map(\.canvas.figures) == [[figures[0]], [figures[2]]])
+        #expect(board.currentPageIndex == 1)
+        board.deleteCurrentPage()
+        #expect(board.currentPage.canvas.figures == [figures[0]])
+        board.deleteCurrentPage()
+        #expect(board.pages.count == 1)
+        #expect(board.currentPage.canvas.figures.isEmpty)
+    }
+
     @Test func damagedJSONIsRejected() {
         #expect(throws: (any Error).self) { try WhiteboardDocument(jsonData: Data("{}".utf8)) }
     }

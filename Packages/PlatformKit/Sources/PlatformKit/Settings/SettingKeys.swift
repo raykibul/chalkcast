@@ -34,6 +34,9 @@ enum SettingKeys {
     static let whiteboardColor = SettingKey<String>.plain("whiteboardColor", "white")
     static let whiteboardPattern = SettingKey<String>.plain("whiteboardPattern", "none")
 
+    static let whiteboardIsWindowed = SettingKey<Bool>.plain("whiteboardIsWindowed", false)
+    static let whiteboardWindowFrame = SettingKey<CGRect?>.json("whiteboardWindowFrame", nil)
+
     // MARK: Recording
 
     static let countdown = SettingKey<CountdownLength>.raw("countdown", .three)
@@ -83,6 +86,15 @@ enum SettingKeys {
         encode: { $0.path(percentEncoded: false) },
         sanitize: { $0.isFileURL ? $0 : SettingsStore.defaultLibraryFolder }
     )
+    static let showsControlBar = SettingKey<Bool>.plain("showsControlBar", true)
+    static let controlBarPosition = SettingKey<WindowPosition?>.json("controlBarPosition", nil) { value in
+        value.map {
+            WindowPosition(
+                displayUUID: $0.displayUUID,
+                center: CGPoint(x: $0.center.x.clamped(to: 0...1), y: $0.center.y.clamped(to: 0...1))
+            )
+        }
+    }
     static let showsInDock = SettingKey<Bool>.plain("showsInDock", false)
     static let hasCompletedOnboarding = SettingKey<Bool>.plain("hasCompletedOnboarding", false)
 }

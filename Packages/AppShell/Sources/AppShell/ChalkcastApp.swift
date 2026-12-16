@@ -28,7 +28,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let services = AppServices()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        observeChanges(of: services) { services in
+            let policy: NSApplication.ActivationPolicy = services.settings.showsInDock ? .regular : .accessory
+            guard NSApp.activationPolicy() != policy else { return }
+            let wasActive = NSApp.isActive
+            NSApp.setActivationPolicy(policy)
+            // Leaving the Dock deactivates the app, which would hide the settings window behind others.
+            if wasActive { NSApp.activate() }
+        }
         services.start()
+    }
+
+    /// A click on the Dock icon.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        services.settings.showsControlBar = true
+        return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -52,8 +66,7 @@ struct MenuContent: View {
         CameraMenuSection(services: services)
         Divider()
         LibraryMenuSection(services: services)
-        SettingsLink { Text("Settings…") }
-            .keyboardShortcut(",")
+        SettingsButton(services: services)
         Divider()
         QuitButton(services: services)
     }

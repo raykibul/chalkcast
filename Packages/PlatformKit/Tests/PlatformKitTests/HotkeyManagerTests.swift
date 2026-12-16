@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import KeyboardShortcuts
 import Testing
 
@@ -7,6 +8,9 @@ import Testing
 /// shortcut unregisters the old combination for every action.
 @MainActor
 private final class FakeHotkeyBackend: HotkeyBackend {
+    let storesShortcuts = true
+    /// What macOS itself uses.
+    var system: Set<KeyboardShortcuts.Shortcut> = []
     var stored = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.defaultShortcut) })
     var handlers: [HotkeyAction: @MainActor () -> Void] = [:]
     var registered = Set(HotkeyAction.allCases.map(\.defaultShortcut))
@@ -93,6 +97,37 @@ struct HotkeyManagerTests {
         #expect(manager.conflict(for: .togglePause) == nil)
         backend.press(shared)
         #expect(pauses == 1)
+    }
+
+    @Test func systemShortcutsAreReportedUntilTurnedOff() {
+        backend.system = [HotkeyAction.toggleDraw.defaultShortcut]
+        let manager = HotkeyManager(backend: backend, systemShortcuts: { [backend] in backend.system })
+        #expect(manager.isUsedBySystem(.toggleDraw))
+        #expect(!manager.isUsedBySystem(.toggleRecording))
+        backend.system = []
+        manager.refreshSystemShortcuts()
+        #expect(!manager.isUsedBySystem(.toggleDraw))
+    }
+
+    @Test func systemShortcutEntriesAreRead() {
+        func entry(_ key: Int, _ modifiers: Int, enabled: Bool = true) -> [String: Any] {
+            [
+                kHISymbolicHotKeyEnabled: enabled, kHISymbolicHotKeyCode: key, kHISymbolicHotKeyModifiers: modifiers,
+            ]
+        }
+        let fn = 1 << 17
+        let hideDock = HotkeyAction.toggleDraw.defaultShortcut
+        #expect(SystemShortcuts.shortcut(entry(kVK_ANSI_D, cmdKey | optionKey)) == hideDock)
+        #expect(SystemShortcuts.shortcut(entry(kVK_ANSI_D, cmdKey | optionKey, enabled: false)) == nil)
+        #expect(SystemShortcuts.shortcut(entry(0xFFFF, 0)) == nil)
+        #expect(SystemShortcuts.shortcut(entry(kVK_F11, fn)) == .init(.f11))
+        #expect(SystemShortcuts.shortcut(entry(kVK_ANSI_F, controlKey | fn)) == nil)
+    }
+
+    @Test func menuShortcutMatchesTheStoredOne() {
+        let shortcut = HotkeyManager(backend: backend).keyboardShortcut(for: .toggleDraw)
+        #expect(shortcut?.key == "d")
+        #expect(shortcut?.modifiers == [.command, .option])
     }
 
     @Test func removedShortcutHasNoDescriptionUntilReset() {

@@ -15,11 +15,18 @@ public struct HotkeyRecorderRow: View {
 
     public var body: some View {
         LabeledContent {
-            KeyboardShortcuts.Recorder(for: action.name) { _ in manager.reload() }
+            if manager.canRecordShortcuts {
+                KeyboardShortcuts.Recorder(for: action.name) { _ in manager.reload() }
+            } else {
+                Text(manager.shortcutDescription(for: action) ?? "None").foregroundStyle(.secondary)
+            }
         } label: {
             Text(action.title)
             if let other = manager.conflict(for: action) {
                 Text("Also used by “\(other.title)”").foregroundStyle(.red)
+            }
+            if manager.isUsedBySystem(action) {
+                Text("macOS also uses this shortcut, so it may not work").foregroundStyle(.orange)
             }
         }
     }
