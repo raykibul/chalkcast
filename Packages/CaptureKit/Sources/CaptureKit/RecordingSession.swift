@@ -115,14 +115,20 @@ public actor RecordingSession {
             await source.stop()
             throw endError ?? .invalidState
         }
+        do {
+            try makeWriter()
+        } catch {
+            let failure = error as? RecordingError ?? .writingFailed(error.localizedDescription)
+            end(with: failure, report: false)
+            await source.stop()
+            throw failure
+        }
         state = .ready
         startTicker()
     }
 
-    /// Starts recording. The file begins with what is on screen now.
-    public func beginWriting() async throws {
-        guard case .ready = state else { throw endError ?? .invalidState }
-        let start = source.now()
+    /// Done ahead of time because setting up the encoder can take half a second.
+    private func makeWriter() throws {
         let name = RecordingFiles.baseName(title: configuration.title, date: Date())
         let url = RecordingFiles.reserveInProgress(in: configuration.outputFolder, baseName: name)
         do {
@@ -135,14 +141,16 @@ public actor RecordingSession {
         } catch {
             RecordingFiles.release(url)
             try? FileManager.default.removeItem(at: url)
-            let failure = error as? RecordingError ?? .writingFailed(error.localizedDescription)
-            end(with: failure, report: false)
-            await source.stop()
-            throw failure
+            throw error
         }
         inProgressURL = url
+    }
+
+    /// Starts recording. The file begins with what is on screen now.
+    public func beginWriting() async throws {
+        guard case .ready = state else { throw endError ?? .invalidState }
         state = .recording
-        startSegment(at: start)
+        startSegment(at: source.now())
     }
 
     /// Pauses; what happens until `resume()` is not in the file. Does nothing unless recording.
@@ -186,7 +194,6 @@ public actor RecordingSession {
         case .ended:
             break
         case .idle, .preparing, .ready, .recording, .paused:
-            if let writer { discard(writer) }
             end(with: .cancelled, report: false)
             await source.stop()
         }
@@ -204,6 +211,7 @@ public actor RecordingSession {
     private func end(with error: RecordingError, report: Bool) {
         state = .ended(error)
         ticker?.cancel()
+        if let writer { discard(writer) }
         latestFrame = nil
         recordedFrame = nil
         if report { eventSink.yield(.stopped(error)) }
