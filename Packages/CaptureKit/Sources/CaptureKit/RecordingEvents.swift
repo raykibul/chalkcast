@@ -8,6 +8,8 @@ public enum RecordingEvent: Sendable, Equatable {
     /// Recorded time in seconds, pauses not counted, about four times a second.
     case duration(TimeInterval)
     case warning(RecordingWarning)
+    /// Where the recorded window is, from `prepare()` on and whenever that changes. Only for `CaptureTarget.window`.
+    case window(WindowPlace)
     /// Nothing more is recorded, and the file is being finalized, which takes longer for longer recordings. nil after
     /// `stop()`. With an error, recording ended by itself.
     case finishing(RecordingError?)
