@@ -432,6 +432,124 @@ import Testing
         #expect(try Data(contentsOf: target) == content)
     }
 
+    /// As if somebody used Finder in the moment between the last check and the replacement.
+    @Test func aFileSwappedInAtTheLastMomentIsPutBack() async throws {
+        let item = try await store.add(try await movie("a.mp4", frames: 90))
+        let original = try Data(contentsOf: item.url)
+        let other = try Data(contentsOf: try await movie("b.mp4", frames: 45))
+        let scratch = try ScratchFolder(near: item.url)
+        defer { scratch.remove() }
+        let trimmed = scratch.file(extension: "mp4")
+        try Data("trimmed".utf8).write(to: trimmed)
+        let expected = try #require(FileFacts.read(item.url))
+        #expect(throws: ScratchFolder.ExchangeError.notExpected) {
+            try ScratchFolder.exchange(trimmed, withExpected: expected, at: library.appending(path: "a.mp4")) {
+                try move("a.mp4", "x.mp4")
+                try move("b.mp4", "a.mp4")
+            }
+        }
+        #expect(try Data(contentsOf: trimmed) == Data("trimmed".utf8))
+        #expect(try Data(contentsOf: library.appending(path: "a.mp4")) == other)
+        #expect(try Data(contentsOf: library.appending(path: "x.mp4")) == original)
+    }
+
+    @Test func trimmingWhileNamesAreSwappedNeverCostsAFile() async throws {
+        let names = [library.appending(path: "a.mp4"), library.appending(path: "b.mp4")]
+        let source = try await movie("source.mp4", frames: 40, in: root.url)
+        let other = try await movie("other.mp4", frames: 50, in: root.url)
+        let wanted = try Data(contentsOf: other)
+        for url in [source, other] { try files.copyItem(at: url, to: names[url == source ? 0 : 1]) }
+        let scratch = try ScratchFolder(near: names[0])
+        defer { scratch.remove() }
+        let expected = try #require(FileFacts.read(names[0]))
+        let swapping = Task.detached {
+            while !Task.isCancelled {
+                renamex_np(names[0].path, names[1].path, UInt32(RENAME_SWAP))
+                usleep(.random(in: 0...200))
+            }
+        }
+        var replaced = false
+        for _ in 0..<300 where !replaced {
+            let new = scratch.file(extension: "mp4")
+            try Data("trimmed".utf8).write(to: new)
+            replaced = (try? ScratchFolder.exchange(new, withExpected: expected, at: names[0])) != nil
+        }
+        swapping.cancel()
+        await swapping.value
+        let left = try names.map { try Data(contentsOf: $0) }
+        #expect(left.contains(wanted), "the other movie is never lost")
+        #expect(left.contains(replaced ? Data("trimmed".utf8) : try Data(contentsOf: source)))
+    }
+
+    @Test func trimKeepsTagsPermissionsAndTheCreationDate() async throws {
+        let url = try await movie("a.mp4", frames: 90)
+        let path = url.path(percentEncoded: false)
+        let created = Date(timeIntervalSince1970: 1_700_000_000)
+        try files.setAttributes([.creationDate: created, .posixPermissions: 0o640], ofItemAtPath: path)
+        #expect(setxattr(path, "com.example.note", "hi", 2, 0, 0) == 0)
+        let item = try await store.add(url)
+        try await store.trim(item, keeping: range(0, 1))
+        let attributes = try files.attributesOfItem(atPath: path)
+        #expect(attributes[.creationDate] as? Date == created)
+        #expect(attributes[.posixPermissions] as? Int == 0o640)
+        #expect(try #require(attributes[.modificationDate] as? Date).timeIntervalSinceNow > -600)
+        #expect(getxattr(path, "com.example.note", nil, 0, 0, 0) == 2)
+    }
+
+    @Test func anIdenticalCopyWithItsOwnEntryIsNotTouched() async throws {
+        let original = try await store.add(try await movie("a.mp4", frames: 90))
+        try files.copyItem(at: original.url, to: library.appending(path: "b.mp4"))
+        let copy = try await store.add(library.appending(path: "b.mp4"))
+        try files.removeItem(at: original.url)
+        try move("b.mp4", "a.mp4")
+        #expect(throws: LibraryError.fileMissing) { try store.delete(original) }
+        #expect(throws: LibraryError.fileMissing) { try store.rename(original, to: "c") }
+        await #expect(throws: LibraryError.fileMissing) { try await store.trim(original, keeping: range(0, 1)) }
+        #expect(exists("a.mp4"))
+        _ = try await store.rescan()
+        #expect(original.isMissing && !copy.isMissing && copy.title == "a")
+    }
+
+    @Test func ofIdenticalCopiesTheOneWithTheOldNameReturns() async throws {
+        let item = try await store.add(try await movie("m.mp4"))
+        try files.moveItem(at: item.url, to: root("backup.mp4"))
+        _ = try await store.rescan()
+        try files.createDirectory(at: library.appending(path: "Sub"), withIntermediateDirectories: true)
+        for name in ["a.mp4", "Sub/m.mp4"] {
+            try files.copyItem(at: root("backup.mp4"), to: library.appending(path: name))
+        }
+        #expect(try await store.rescan() == RescanSummary(added: 1, returned: 1))
+        #expect(item.url.path().hasSuffix("Sub/m.mp4"))
+    }
+
+    @Test func aMissingEntryDoesNotTakeATrimmedFile() async throws {
+        struct DiskFull: Error {}
+        final class Switch { var fails = false }
+        let database = root("Support/library.store")
+        let saving = Switch()
+        let store = try Self.makeStore(root, storeURL: database) {
+            if saving.fails { throw DiskFull() }
+            try $0.save()
+        }
+        // The older of the two is listed last, the newer first. Both orders must work.
+        for (name, year) in [("a", 2020), ("b", 2030)] {
+            let date = try #require(DateComponents(calendar: .current, year: year).date)
+            let lost = try await store.add(try await movie("\(name).mp4", frames: 60), date: date)
+            try files.removeItem(at: lost.url)
+            _ = try await store.rescan()
+            let real = try await store.add(try await movie("\(name) 2.mp4", frames: 90), date: .now)
+            try store.rename(real, to: name)
+            saving.fails = true
+            try await store.trim(real, keeping: range(0, 1))
+            saving.fails = false
+            let relaunched = try Self.makeStore(root, storeURL: database)
+            _ = try await relaunched.rescan()
+            #expect(relaunched.recordings.first { $0.id == real.id }?.isMissing == false)
+            #expect(relaunched.recordings.first { $0.id == lost.id }?.isMissing == true)
+            _ = try await store.rescan()
+        }
+    }
+
     @Test func aFailedSaveAfterATrimIsCaughtUpLater() async throws {
         struct DiskFull: Error {}
         final class Switch { var fails = false }

@@ -222,7 +222,8 @@ public final class LibraryStore {
     ) async throws -> TrimResult {
         let before = try currentFile(of: item)
         let scratch = try ScratchFolder(near: before.url)
-        defer { scratch.remove() }
+        var holdsAnotherFile = false
+        defer { if !holdsAnotherFile { scratch.remove() } }
         let trimmed = try await Trimmer.trim(
             before.url,
             keeping: range,
@@ -234,12 +235,16 @@ public final class LibraryStore {
             throw LibraryError.verificationFailed
         }
         try Task.checkCancellation()
-        guard contains(item), let now = FileFacts.read(item.url), now.identity == before.identity,
-            now.size == before.size, now.modified == before.modified
-        else { throw LibraryError.fileChanged }
-
+        guard contains(item) else { throw LibraryError.fileChanged }
         let url = item.url
-        try ScratchFolder.place(trimmed.url, at: url)
+        do {
+            try ScratchFolder.exchange(trimmed.url, withExpected: before, at: url)
+        } catch ScratchFolder.ExchangeError.stranded {
+            holdsAnotherFile = !returnToLibrary(trimmed.url, named: url)
+            throw LibraryError.fileChanged
+        } catch is ScratchFolder.ExchangeError {
+            throw LibraryError.fileChanged
+        }
         // From here on nothing may throw: a caller who retries would cut the recording a second time.
         if let thumbnail = item.thumbnailPath { try? FileManager.default.removeItem(atPath: thumbnail) }
         item.thumbnailPath = nil
@@ -254,6 +259,23 @@ public final class LibraryStore {
             log.error("Saving after a trim failed: \(String(describing: type(of: error)))")
         }
         return TrimResult(url: url, plan: trimmed.plan, duration: trimmed.duration)
+    }
+
+    /// Gives a file of the user that a trim took out by mistake a free name next to where it was.
+    private func returnToLibrary(_ file: URL, named original: URL) -> Bool {
+        let free = RecordingFileName.availableURL(
+            in: original.deletingLastPathComponent(),
+            stem: original.deletingPathExtension().lastPathComponent,
+            fileExtension: original.pathExtension,
+            isTaken: { FileFacts.exists(at: $0) }
+        )
+        do {
+            try FileManager.default.moveItem(at: file, to: free)
+            return true
+        } catch {
+            log.error("A file that changed during a trim could not be moved back")
+            return false
+        }
     }
 
     /// Switches to another library folder and scans it. Recordings in the old folder stay listed while they exist.
@@ -353,12 +375,14 @@ public final class LibraryStore {
     /// The recording's file, after making sure that it is the one the record describes.
     ///
     /// The file number alone is not enough, as some disks use numbers again, and it may differ after a restore. The
-    /// content decides unless nothing changed at all.
+    /// content decides unless nothing changed at all. An identical copy that has an entry of its own is not this one's.
     private func currentFile(of item: RecordingItem) throws -> FileFacts {
         guard contains(item), !item.isMissing else { throw LibraryError.fileMissing }
         let file = try facts(of: item.url)
         let sameFile = file.identity == item.fileIdentity
         if sameFile, file.size == item.fileSize, file.modified == item.fileModified { return file }
+        let isAnothers = recordings.contains { $0 !== item && !$0.isMissing && $0.fileIdentity == file.identity }
+        if !sameFile, isAnothers { throw LibraryError.fileMissing }
         if file.size == item.fileSize, (try? FileFacts.fingerprint(of: file.url)) == item.fingerprint { return file }
         throw sameFile ? LibraryError.fileChanged : LibraryError.fileMissing
     }
@@ -405,7 +429,8 @@ extension RecordingItem {
                 path: filePath,
                 identity: fileIdentity,
                 fingerprint: fingerprint,
-                size: fileSize
+                size: fileSize,
+                isMissing: isMissing
             ),
             modified: fileModified
         )

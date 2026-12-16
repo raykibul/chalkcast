@@ -29,6 +29,69 @@ struct ScratchFolder: Sendable {
             try FileManager.default.moveItem(at: file, to: destination)
         }
     }
+
+    /// What `exchange` throws.
+    enum ExchangeError: Error {
+        /// Another file is at the destination now. It was left there, or put back.
+        case notExpected
+        /// As above, but the other file could not be put back. It is where the new one was, and must not be deleted.
+        case stranded
+    }
+
+    /// Replaces the file at `destination`, but only if that is the `expected` one, however late another takes its place.
+    ///
+    /// The files are swapped in one step, and what came out is checked while both still exist. Afterwards the old file
+    /// is where `file` was. The new one gets its permissions, tags and creation date.
+    ///
+    /// - Parameter beforeSwap: Lets tests change files at the worst moment.
+    static func exchange(
+        _ file: URL,
+        withExpected expected: FileFacts,
+        at destination: URL,
+        beforeSwap: () throws -> Void = {}
+    ) throws {
+        guard let current = FileFacts.read(destination), current.isUnchanged(since: expected) else {
+            throw ExchangeError.notExpected
+        }
+        copyAttributes(of: current, to: file)
+        try beforeSwap()
+        guard swap(file, destination) else {
+            if errno == ENOENT { throw ExchangeError.notExpected }
+            // Some external and network volumes can't swap. The gap is as short as it can be.
+            guard FileFacts.read(destination)?.isUnchanged(since: expected) == true else {
+                throw ExchangeError.notExpected
+            }
+            _ = try FileManager.default.replaceItemAt(destination, withItemAt: file)
+            return
+        }
+        if FileFacts.read(file)?.isUnchanged(since: expected) == true { return }
+
+        // It was another file. Whatever else happens to the two names meanwhile, it must not be lost.
+        let ours = FileFacts.read(destination)
+        if !swap(file, destination) { _ = renamex_np(file.systemPath, destination.systemPath, UInt32(RENAME_EXCL)) }
+        if let left = FileFacts.read(file), left.identity != ours?.identity { throw ExchangeError.stranded }
+        throw ExchangeError.notExpected
+    }
+
+    private static func swap(_ first: URL, _ second: URL) -> Bool {
+        renamex_np(first.systemPath, second.systemPath, UInt32(RENAME_SWAP)) == 0
+    }
+
+    /// Volumes that don't know some of these are no reason to fail.
+    private static func copyAttributes(of original: FileFacts, to file: URL) {
+        let flags = copyfile_flags_t(COPYFILE_ACL | COPYFILE_XATTR)
+        if copyfile(original.url.systemPath, file.systemPath, nil, flags) != 0 {
+            log.info("Could not copy all attributes of a trimmed file")
+        }
+        let old = try? FileManager.default.attributesOfItem(atPath: original.path)
+        var attributes: [FileAttributeKey: Any] = [.creationDate: original.created]
+        attributes[.posixPermissions] = old?[.posixPermissions]
+        try? FileManager.default.setAttributes(attributes, ofItemAtPath: file.systemPath)
+    }
+}
+
+extension URL {
+    fileprivate var systemPath: String { path(percentEncoded: false) }
 }
 
 enum FileCopy {
