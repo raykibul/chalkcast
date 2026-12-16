@@ -103,8 +103,12 @@ final class ReviewController {
             library.questions.bringForward()
             return false
         }
+        let hadUnsavedTitle = hasUnsavedTitle
         guard await commitTitle() else { return false }
-        guard model.trim.isTrimmed, model.recording?.isMissing == false else { return true }
+        guard model.trim.isTrimmed, model.recording?.isMissing == false else {
+            if purpose == .dragging, hadUnsavedTitle { await explainTitleToDrag() }
+            return true
+        }
         isPreparingQuestion = true
         let plan = model.canEdit ? await model.settledPlan() : nil
         let trim = plan.map { _ in Prompt.Choice(title: "Trim First", isDestructive: true) }
@@ -129,9 +133,28 @@ final class ReviewController {
         }
     }
 
+    /// Whether saving the title would change the name of the file. As in `LibraryCoordinator.rename`.
+    private var hasUnsavedTitle: Bool {
+        guard let title = model.titleDraft else { return false }
+        return title != model.recording?.title && !title.allSatisfy(\.isWhitespace)
+    }
+
+    /// The drag was refused, since the file had another name when it began.
+    private func explainTitleToDrag() async {
+        if hasUnsavedTitle {
+            await library.prompt.tell(
+                "The new title isn't saved yet",
+                "It can be saved when the export or trim is finished. Then drag the recording again.",
+                on: window
+            )
+        } else {
+            await library.prompt.tell("The new title is saved", "Now drag the recording again.", on: window)
+        }
+    }
+
     /// Whether the file can be dragged as it is. If not, `settle(before: .dragging)` has something to do first.
     var isSettledForDrag: Bool {
-        guard !isAsking, model.titleDraft == nil, model.activity?.kind != .trimming else { return false }
+        guard !isAsking, !hasUnsavedTitle, model.activity?.kind != .trimming else { return false }
         return !model.trim.isTrimmed || model.recording?.isMissing != false || model.trim == trimLeftOutOfDrags
     }
 

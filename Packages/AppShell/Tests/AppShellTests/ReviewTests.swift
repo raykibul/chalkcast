@@ -173,9 +173,34 @@ import Testing
         let model = try #require(try await openedReview())
         model.titleDraft = "Algebra"
         #expect(!library.mayDrag([model.id]))
+        #expect(await eventually { self.script.titles == ["The new title is saved"] }, "not refused without a word")
+        #expect(script.questions.first?.message == "Now drag the recording again.")
         #expect(await eventually { self.library.reviews[model.id]?.isSettledForDrag == true })
         #expect(try files() == ["Algebra.mp4"])
+        #expect(library.mayDrag([model.id]))
+
+        // Nothing to save, so nothing to wait for.
+        for title in ["Algebra", " "] {
+            model.titleDraft = title
+            #expect(library.mayDrag([model.id]))
+        }
+        #expect(script.titles.count == 1)
         library.reviews[model.id]?.window.close()
+    }
+
+    @Test func draggingWhileAnExportKeepsTheTitleUnsavedSaysSo() async throws {
+        let review = try await review(SampleMovie(seconds: 600, frameRate: 1))
+        defer { close(review) }
+        review.askForDestination = { _, _ in exported }
+        let export = Task { await review.export(.hd720) }
+        #expect(await eventually { review.model.activity != nil })
+        review.model.titleDraft = "Algebra"
+        #expect(!review.isSettledForDrag)
+        _ = await review.settle(before: .dragging)
+        #expect(script.titles == ["The new title isn't saved yet"])
+        #expect(try files() == ["Lesson.mp4"])
+        await review.model.stopActivity()
+        _ = await export.value
     }
 
     /// The library's own review window, moved off the screen.
