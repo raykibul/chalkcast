@@ -8,6 +8,9 @@ public enum RecordingEvent: Sendable, Equatable {
     /// Recorded time in seconds, pauses not counted, about four times a second.
     case duration(TimeInterval)
     case warning(RecordingWarning)
+    /// Nothing more is recorded, and the file is being finalized, which takes longer for longer recordings. nil after
+    /// `stop()`. With an error, recording ended by itself.
+    case finishing(RecordingError?)
     /// The session is over and the file is final. nil after `stop()`. With an error, recording ended by itself; call
     /// `stop()` to get the file that was saved. Always the last event. Not sent after `cancel()`.
     case stopped(RecordingError?)

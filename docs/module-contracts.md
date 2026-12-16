@@ -60,13 +60,13 @@ struct RecordingConfiguration: Sendable     // target, preset, codec, mic on/off
 protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream); tests: SyntheticCaptureSource
 actor RecordingSession {
     init(configuration: RecordingConfiguration, source: any CaptureSource)
-    nonisolated var events: AsyncStream<RecordingEvent> { get }   // level, duration, warning, stopped(error)
+    nonisolated var events: AsyncStream<RecordingEvent> { get }   // level, duration, warning, finishing(error), stopped(error)
     func prepare() async throws             // stream runs, frames dropped
     func beginWriting() async throws
     func pause() async; func resume() async
     func stop() async throws -> FinishedRecording
     func cancel() async
-    func updateExcludedWindows(_: [CGWindowID]) async throws
+    func updateVisibleWindows(_: [CGWindowID]) async throws   // the app's own windows in the video; all its others stay out
     var statistics: RecordingStatistics { get }   // frames written, dropped, repeated
 }
 enum RecordingError                         // thrown by the session and carried by stopped(error)
@@ -113,13 +113,16 @@ enum LibraryError: LocalizedError
 
 Shared pieces that every feature in `AppShell` uses:
 
-- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`; a question may be asked there, since `uncoverWindows()` was called before.
+- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`, where a question may be asked, since `uncoverWindows()` was called before. If a later feature then keeps the app running, `quitWasRefused()` is called.
 - Never call `runModal()` from a `Task` or `DispatchQueue.main`: it blocks the main queue, so `quit()` cannot finish until the dialog is answered. Use `beginSheetModal(for:)` or `begin`, or, if it has to be modal, start it with `RunLoop.main.perform`. Wrap a sheet in `services.questions.begin(on:)` and `end(on:)`: that brings its window to the front, and again when the user chooses Quit once more.
 - `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
-- In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:exclusions:content:)` instead of menus and popovers, which take the keyboard from the canvas and appear in recordings. Each feature's controls view should return its buttons without a container, or nothing.
+- In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:content:)` instead of menus and popovers, which take the keyboard from the canvas. Each feature's controls view should return its buttons without a container, or nothing.
 - Call `AnnotationCoordinator.uncoverWindows()` before showing a dialog or an ordinary window. It ends draw mode, in which the overlay catches every click, and hides a full-screen whiteboard, which would cover the window. Drawings and pages are kept.
 - `LibraryCoordinator.recordingFinished(at:)` adds a finished file and opens its review window; `showLibrary()` opens the library.
 - `observeChanges(of:_:then:)` runs code again whenever observed state changes.
-- Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI.
+- Recordings and screenshots leave out every window of Chalkcast, also menus, tooltips and whatever opens later. Windows that viewers should see have to be listed: call `AppServices.recordedWindows.add(_:)` as soon as the window exists, also while recording. They are the drawing overlay, the whiteboard, the camera bubble and the click rings. A window leaves the list when it closes, so add it again after `close()`.
+- `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
+- `OnboardingController.ask(for:)` is the one way to ask macOS for a permission; call it only when a button was pressed. `quitAndReopen()` saves a running recording and keeps the launch options.
+- In a sandbox nothing is granted until `PermissionsManager.request(_:)` is called, which then grants without asking macOS. Only with `--real-screen` is the status of screen recording the real one.
 - `AppServices.camera`: `toggle()`, `isOn`, `status`, and `pipeline` for other consumers of the camera picture. In a sandbox, setting `cameraID` to `"photo"` shows a photo of a person, which the background effects need.
 - `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true. Use `skip` for a step that cannot run, for example because macOS did not activate the app; it is listed under `skipped` and never counts as passed. Each feature has 120 s; after that the app ends itself.

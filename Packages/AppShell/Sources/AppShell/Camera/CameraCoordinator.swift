@@ -37,30 +37,27 @@ final class CameraCoordinator: FeatureCoordinator {
     let pipeline: CameraPipeline
     @ObservationIgnored private(set) lazy var bubble = BubbleWindowController(
         settings: settings,
+        recordedWindows: recordedWindows,
         displays: displays,
         orderFront: orderFront
     )
     @ObservationIgnored private(set) lazy var access = CameraAccessWindow(
         services: services,
         permissions: permissions,
-        captureExclusions: captureExclusions,
         orderFront: orderFront
     ) { [weak self] in
         self?.turnOn()
     }
-    @ObservationIgnored private lazy var notice = CameraNotice(
-        exclusions: captureExclusions,
-        orderFront: orderFront
-    )
+    @ObservationIgnored private lazy var notice = CameraNotice(orderFront: orderFront)
 
-    @ObservationIgnored private lazy var colorPicker = CustomColorPicker(exclusions: captureExclusions)
+    @ObservationIgnored private lazy var colorPicker = CustomColorPicker()
 
     /// The services own this object, but work in progress can keep it alive a little longer than them. So it has a
     /// share in what it needs at any time, and reaches the other features only while they exist.
     @ObservationIgnored private(set) weak var services: AppServices?
     @ObservationIgnored let configuration: LaunchConfiguration
     @ObservationIgnored let settings: SettingsStore
-    @ObservationIgnored let captureExclusions: CaptureExclusions
+    @ObservationIgnored let recordedWindows: RecordedWindows
     @ObservationIgnored private let permissions: PermissionsManager
     @ObservationIgnored private let system: CameraSystem
     @ObservationIgnored private let displays: @MainActor () -> [BubbleDisplay]
@@ -95,7 +92,7 @@ final class CameraCoordinator: FeatureCoordinator {
         self.services = services
         configuration = services.configuration
         settings = services.settings
-        captureExclusions = services.captureExclusions
+        recordedWindows = services.recordedWindows
         permissions = services.permissions
         self.sleepWatcher = sleepWatcher
         let system = system ?? (services.configuration.usesRealCameraAndMicrophone ? .real : .generated)
@@ -400,11 +397,9 @@ final class CameraCoordinator: FeatureCoordinator {
         panel.prompt = "Use Picture"
         NSApp.activate()
         panel.begin { [weak self] response in
-            self?.captureExclusions.remove(panel)
             guard response == .OK, let url = panel.url else { return }
             Task { await self?.useOwnPicture(url) }
         }
-        captureExclusions.add(panel)
     }
 
     /// Lets the teacher pick the color behind them.

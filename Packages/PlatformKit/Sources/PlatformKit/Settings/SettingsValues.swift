@@ -80,6 +80,16 @@ public struct BubblePlacement: Codable, Hashable, Sendable {
     }
 }
 
+/// What the teacher chose to record, so that the next recording starts with one shortcut.
+public enum SavedTarget: Codable, Hashable, Sendable {
+    /// See `BubblePosition.displayUUID`. The display may be disconnected.
+    case display(uuid: String?)
+    /// A single window. Which one is not saved: window numbers mean nothing after a restart, and titles are private.
+    case window
+    /// `SettingsStore.lastRegion`.
+    case region
+}
+
 /// The region recorded last, offered again next time.
 public struct SavedRegion: Codable, Hashable, Sendable {
     /// See `BubblePlacement.displayUUID`.

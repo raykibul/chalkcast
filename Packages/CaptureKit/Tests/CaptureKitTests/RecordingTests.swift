@@ -399,6 +399,34 @@ import Testing
         #expect(library.inProgress.isEmpty)
     }
 
+    /// Converting a long recording takes a while, in which nobody should believe that it still goes on.
+    @Test func theEndIsReportedBeforeTheFileIsReady() async throws {
+        let library = try TemporaryLibrary()
+        let mayEnd = Switch(false)
+        let seams = RecordingSession.Seams(remux: { _, _ in
+            while !mayEnd.isOn { try await Task.sleep(for: .milliseconds(10)) }
+            throw CocoaError(.fileWriteUnknown)
+        })
+        let rig = Rig(library.configuration(), seams: seams)
+        try await rig.begin()
+        await rig.advance(2)
+        let error = RecordingError.captureStopped("unplugged")
+        rig.source.fail(with: error)
+        var ends: [RecordingEvent] = []
+        for await event in rig.session.events {
+            switch event {
+            case .finishing:
+                #expect(library.files.isEmpty)
+                mayEnd.isOn = true
+                ends.append(event)
+            case .stopped: ends.append(event)
+            case .level, .duration, .warning: break
+            }
+        }
+        #expect(ends == [.finishing(error), .stopped(error)])
+        #expect(library.files.count == 1)
+    }
+
     @Test func captureErrorDuringTheCountdownEndsTheSession() async throws {
         let library = try TemporaryLibrary()
         let rig = Rig(library.configuration())
@@ -537,15 +565,15 @@ import Testing
         #expect(urls.count == 3 && library.files.count == 3)
     }
 
-    @Test func excludedWindowsCanChangeWhileRecording() async throws {
+    @Test func visibleWindowsCanChangeWhileRecording() async throws {
         let library = try TemporaryLibrary()
         var configuration = library.configuration()
-        configuration.excludedWindowIDs = [1]
+        configuration.visibleWindowIDs = [1]
         let rig = Rig(configuration)
         try await rig.begin()
-        #expect(rig.source.excludedWindowIDs == [1])
-        try await rig.session.updateExcludedWindows([1, 2])
-        #expect(rig.source.excludedWindowIDs == [1, 2])
+        #expect(rig.source.visibleWindowIDs == [1])
+        try await rig.session.updateVisibleWindows([1, 2])
+        #expect(rig.source.visibleWindowIDs == [1, 2])
         await rig.session.cancel()
     }
 }

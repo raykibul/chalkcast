@@ -43,19 +43,39 @@ import Testing
         }
     }
 
-    @Test func exclusionsFollowAddedAndRemovedWindows() {
-        let exclusions = CaptureExclusions()
-        let window = NSWindow(
-            contentRect: .init(x: 0, y: 0, width: 10, height: 10),
-            styleMask: [],
-            backing: .buffered,
-            defer: false
-        )
+    @Test func aWindowIsRecordedFromAddingToClosing() {
+        let windows = RecordedWindows()
+        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        exclusions.add(window)
-        #expect(exclusions.windowIDs == [CGWindowID(window.windowNumber)])
-        exclusions.remove(window)
-        #expect(exclusions.windowIDs.isEmpty)
+        let id = CGWindowID(window.windowNumber)
+        windows.add(window)
+        windows.add(window)
+        #expect(windows.windowIDs == [id])
+        window.orderOut(nil)
+        #expect(windows.windowIDs == [id], "hidden windows come back")
         window.close()
+        #expect(windows.windowIDs.isEmpty)
+    }
+
+    @Test func aRefusedQuitIsToldToFeaturesThatWereReady() async throws {
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let services = AppServices(
+            configuration: try LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path])
+        )
+        let features = [Feature(isReady: true), Feature(isReady: false), Feature(isReady: true)]
+        #expect(await !services.prepareToQuit(features))
+        #expect(features.map(\.wasRefused) == [true, false, false])
+    }
+
+    private final class Feature: FeatureCoordinator {
+        let isReady: Bool
+        private(set) var wasRefused = false
+        init(isReady: Bool) { self.isReady = isReady }
+        func start() {}
+        func stop() {}
+        func prepareToQuit() async -> Bool { isReady }
+        func quitWasRefused() { wasRefused = true }
     }
 }

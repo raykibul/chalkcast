@@ -81,9 +81,9 @@ public struct RecordingConfiguration: Sendable {
     /// Records what the Mac plays, without Chalkcast's own sounds.
     public var capturesSystemAudio: Bool
     public var showsCursor: Bool
-    /// Windows that must not appear in the video: control bar, countdown, timer and so on. Not used for
-    /// `CaptureTarget.window`, which records that window only.
-    public var excludedWindowIDs: [CGWindowID]
+    /// The windows of this app that viewers should see, such as a drawing overlay. All its others, also those opened
+    /// later, stay out of the video. Not used for `CaptureTarget.window`, which records that window only.
+    public var visibleWindowIDs: [CGWindowID]
     /// The library folder. Files being written live in its hidden `.inprogress` folder.
     public var outputFolder: URL
     /// Used in the file name, "YYYY-MM-DD HH.mm – title".
@@ -97,7 +97,7 @@ public struct RecordingConfiguration: Sendable {
         microphoneID: String? = nil,
         capturesSystemAudio: Bool = false,
         showsCursor: Bool = true,
-        excludedWindowIDs: [CGWindowID] = [],
+        visibleWindowIDs: [CGWindowID] = [],
         outputFolder: URL,
         title: String = "Lesson"
     ) {
@@ -108,7 +108,7 @@ public struct RecordingConfiguration: Sendable {
         self.microphoneID = microphoneID
         self.capturesSystemAudio = capturesSystemAudio
         self.showsCursor = showsCursor
-        self.excludedWindowIDs = excludedWindowIDs
+        self.visibleWindowIDs = visibleWindowIDs
         self.outputFolder = outputFolder
         self.title = title
     }

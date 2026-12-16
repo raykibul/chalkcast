@@ -25,7 +25,7 @@ extension LibraryCoordinator {
         let hasKeyboard = await canUseKeyboard(window, test)
         test.check(
             "library window is kept out of recordings",
-            services.captureExclusions.windowIDs.contains(CGWindowID(window.windowNumber))
+            !services.recordedWindows.windowIDs.contains(CGWindowID(window.windowNumber))
         )
         await test.snapshot(window.frameView, as: "empty")
 
@@ -85,10 +85,8 @@ extension LibraryCoordinator {
         test.check("copies files to the clipboard", copied?.count == 2)
         pasteboard.releaseGlobally()
 
-        let number = CGWindowID(window.windowNumber)
         test.key("w", modifiers: .command, in: window)
         await test.check("⌘W closes the window") { libraryWindow == nil }
-        test.check("a closed window is forgotten", !services.captureExclusions.windowIDs.contains(number))
     }
 
     private func testReview(_ test: SelfTest, store: LibraryStore, sandbox: URL) async throws {
@@ -161,7 +159,7 @@ extension LibraryCoordinator {
         if let sheet = window.attachedSheet {
             test.check(
                 "the question is kept out of recordings",
-                services.captureExclusions.windowIDs.contains(CGWindowID(sheet.windowNumber))
+                !services.recordedWindows.windowIDs.contains(CGWindowID(sheet.windowNumber))
             )
             await test.snapshot(sheet.frameView, as: "trim-question")
         }

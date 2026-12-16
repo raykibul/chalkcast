@@ -49,6 +49,7 @@ enum SettingKeys {
     static let microphoneID = SettingKey<String?>.optional("microphoneID")
     static let timeLimitMinutes = SettingKey<Int?>.optional("timeLimitMinutes") { $0.map { $0.clamped(to: 1...1440) } }
     static let lastRegion = SettingKey<SavedRegion?>.json("lastRegion", nil)
+    static let recordingTarget = SettingKey<SavedTarget?>.json("recordingTarget", nil)
 
     // MARK: Camera bubble
 

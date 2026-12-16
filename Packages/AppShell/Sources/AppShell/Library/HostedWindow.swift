@@ -43,7 +43,6 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     func show() {
         services.annotation.uncoverWindows()
         window.bringToFront()
-        services.captureExclusions.add(window)
     }
 
     func windowDidBecomeKey(_ notification: Notification) { didBecomeKey() }
@@ -51,7 +50,6 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool { shouldClose() }
 
     func windowWillClose(_ notification: Notification) {
-        services.captureExclusions.remove(window)
         didClose()
         // The view, which the toolbar holds too, keeps the owner of this window alive.
         Task {

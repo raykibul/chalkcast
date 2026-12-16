@@ -66,7 +66,7 @@ private struct ToolButtons: View {
                 .overlay(alignment: .bottomTrailing) { MoreMark() }
         }
         .background(InUseMark(isShown: isWaiting(annotation.lastShape)))
-        .controlBarPopup(isPresented: $showsShapes, exclusions: services.captureExclusions) {
+        .controlBarPopup(isPresented: $showsShapes) {
             HStack(spacing: 2) {
                 ForEach(Tool.shapes, id: \.self) { shape in
                     ControlBarButton(shape.title, systemImage: shape.systemImage, isSelected: isActive(shape)) {
@@ -205,7 +205,7 @@ private struct WidthButton: View {
                 .overlay(alignment: .bottomTrailing) { MoreMark() }
         }
         .accessibilityValue(WidthPreset.allCases[settings.widthIndex].title)
-        .controlBarPopup(isPresented: $showsWidths, exclusions: services.captureExclusions) {
+        .controlBarPopup(isPresented: $showsWidths) {
             VStack(spacing: 2) {
                 ForEach(Array(WidthPreset.allCases.enumerated()), id: \.offset) { index, preset in
                     ControlBarButton(preset.title, isSelected: settings.widthIndex == index) {
@@ -276,7 +276,7 @@ private struct WhiteboardButtons: View {
             ControlBarButton("Whiteboard options", systemImage: "slider.horizontal.3", isSelected: showsOptions) {
                 showsOptions.toggle()
             }
-            .controlBarPopup(isPresented: $showsOptions, exclusions: services.captureExclusions) {
+            .controlBarPopup(isPresented: $showsOptions) {
                 WhiteboardOptions(services: services) { showsOptions = false }
             }
         }

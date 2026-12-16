@@ -107,7 +107,6 @@ enum LibraryFolderPanel {
         panel.message = "New recordings are saved in this folder. Earlier ones stay where they are."
         panel.directoryURL = services.configuration.libraryFolder ?? services.settings.libraryFolder
         let finish = { (response: NSApplication.ModalResponse) in
-            services.captureExclusions.remove(panel)
             guard response == .OK, let folder = panel.url else { return }
             let isWritable = FileManager.default.isWritableFile(atPath: folder.path(percentEncoded: false))
             if isWritable { services.settings.libraryFolder = folder }
@@ -118,7 +117,6 @@ enum LibraryFolderPanel {
         } else {
             panel.begin(completionHandler: finish)
         }
-        services.captureExclusions.add(panel)
     }
 }
 

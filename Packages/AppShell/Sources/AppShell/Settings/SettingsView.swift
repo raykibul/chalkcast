@@ -13,7 +13,6 @@ struct SettingsView: View {
             Tab("Shortcuts", systemImage: "keyboard") { Self.pane(ShortcutsSettingsPane(services: services)) }
         }
         .frame(width: 560)
-        .excludedFromCapture(by: services.captureExclusions)
     }
 
     static func pane(_ content: some View) -> some View {

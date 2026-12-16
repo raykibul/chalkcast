@@ -62,7 +62,7 @@ public final class SyntheticCaptureSource: CaptureSource {
     private nonisolated(unsafe) var generator = Generator()
     private nonisolated(unsafe) var timer: (any DispatchSourceTimer)?
     private let manualTime = Mutex(CMTime(value: 1000, timescale: 1))
-    private let hidden = Mutex<[CGWindowID]>([])
+    private let visibleWindows = Mutex<[CGWindowID]>([])
 
     public init(pace: Pace = .realTime, script: Script = Script()) {
         self.pace = pace
@@ -71,8 +71,8 @@ public final class SyntheticCaptureSource: CaptureSource {
 
     public var isRealTime: Bool { pace == .realTime }
 
-    /// The list last passed to `start` or `updateExcludedWindows`.
-    public var excludedWindowIDs: [CGWindowID] { hidden.withLock { $0 } }
+    /// The list last passed to `start` or `updateVisibleWindows`.
+    public var visibleWindowIDs: [CGWindowID] { visibleWindows.withLock { $0 } }
 
     public func now() -> CMTime {
         isRealTime ? CMClockGetTime(CMClockGetHostTimeClock()) : manualTime.withLock { $0 }
@@ -83,7 +83,7 @@ public final class SyntheticCaptureSource: CaptureSource {
         handler: @escaping @Sendable (CaptureOutput) -> Void
     ) async throws -> CGSize {
         let size = configuration.preset.videoSize(for: script.screenSize)
-        hidden.withLock { $0 = configuration.excludedWindowIDs }
+        visibleWindows.withLock { $0 = configuration.visibleWindowIDs }
         let start = now()
         queue.sync {
             generator = Generator(
@@ -126,7 +126,7 @@ public final class SyntheticCaptureSource: CaptureSource {
         }
     }
 
-    public func updateExcludedWindows(_ ids: [CGWindowID]) async throws { hidden.withLock { $0 = ids } }
+    public func updateVisibleWindows(_ ids: [CGWindowID]) async throws { visibleWindows.withLock { $0 = ids } }
 
     // MARK: - Manual control
 

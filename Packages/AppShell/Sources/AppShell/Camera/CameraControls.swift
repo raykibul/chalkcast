@@ -23,7 +23,7 @@ struct CameraControls: View {
         } icon: {
             Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold))
         }
-        .controlBarPopup(isPresented: $showsOptions, exclusions: services.captureExclusions) {
+        .controlBarPopup(isPresented: $showsOptions) {
             CameraOptions(services: services)
         }
     }
