@@ -84,8 +84,8 @@ public actor RecordingSession {
     /// What tests replace.
     struct Seams: Sendable {
         var remux: Remuxer = convertForSharing
-        /// How long `stop()` may take for a file of so many bytes.
-        var finishingLimit: @Sendable (Int64) -> Duration = RecordingFiles.finishingLimit
+        /// How long `stop()` may take for a file of so many bytes, with so many seconds of sound to mix.
+        var finishingLimit: @Sendable (Int64, TimeInterval) -> Duration = RecordingFiles.finishingLimit
         var encoderAcceptsVideo: @Sendable () -> Bool = { true }
     }
 
@@ -467,7 +467,9 @@ public actor RecordingSession {
         requestedStart = nil
         ticker?.cancel()
         let size = writer.map { RecordingFiles.size(of: $0.url) } ?? 0
-        let deadline = ContinuousClock.now + seams.finishingLimit(size)
+        let mixes = configuration.capturesMicrophone && configuration.capturesSystemAudio
+        let secondsToMix = mixes ? timeline.duration(at: now).seconds : 0
+        let deadline = ContinuousClock.now + seams.finishingLimit(size, secondsToMix)
         finishTask = Task {
             do {
                 let recording = try await finish(drains: error == nil, by: deadline)

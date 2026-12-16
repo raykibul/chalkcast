@@ -61,8 +61,12 @@ enum RecordingFiles {
     }
 
     /// How long finishing a movie of this size may take: 30 s plus time to copy it at 10 MB/s, slower than any disk that
-    /// can be recorded to. About four minutes for an hour in standard quality.
-    static func finishingLimit(bytes: Int64) -> Duration { .seconds(30 + Double(bytes) / 10_000_000) }
+    /// can be recorded to. About four minutes for an hour in standard quality. Mixing two sound tracks depends on their
+    /// length instead, which says little about the size of the file: a lesson on a whiteboard is small. It took up to
+    /// half a minute per hour on a busy Mac; four times that is allowed.
+    static func finishingLimit(bytes: Int64, secondsToMix: TimeInterval) -> Duration {
+        .seconds(30 + Double(bytes) / 10_000_000 + secondsToMix / 30)
+    }
 
     /// Moves `file` into `folder` as "baseName.ext", or "baseName 2.ext" and so on when taken.
     static func move(_ file: URL, into folder: URL, baseName: String) throws -> URL {

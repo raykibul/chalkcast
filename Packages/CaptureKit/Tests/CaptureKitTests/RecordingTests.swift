@@ -518,7 +518,7 @@ import Testing
                 }.value
                 try Data("too late".utf8).write(to: output)
             },
-            finishingLimit: { _ in .seconds(2) }
+            finishingLimit: { _, _ in .seconds(2) }
         )
         let rig = Rig(library.configuration(), seams: seams)
         try await rig.begin()
@@ -539,7 +539,7 @@ import Testing
     /// Out of time before the movie itself is complete: it is handed over, and completed where it is now.
     @Test func movieIsHandedOverWhileItIsFinished() async throws {
         let library = try TemporaryLibrary()
-        let rig = Rig(library.configuration(), seams: .init(finishingLimit: { _ in .zero }))
+        let rig = Rig(library.configuration(), seams: .init(finishingLimit: { _, _ in .zero }))
         try await rig.begin()
         await rig.advance(6)
         let recording = try await rig.session.stop()

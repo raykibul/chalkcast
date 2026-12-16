@@ -61,8 +61,8 @@ public enum RecordingRecovery {
     ) async throws -> FinishedRecording {
         guard let claim = InProgressClaim.claim(recording.url) else { throw RecordingError.notRecoverable }
         defer { claim.release() }
-        guard await playableDuration(of: recording.url) != nil else { throw RecordingError.notRecoverable }
-        let limit = RecordingFiles.finishingLimit(bytes: RecordingFiles.size(of: recording.url))
+        guard let length = await playableDuration(of: recording.url) else { throw RecordingError.notRecoverable }
+        let limit = RecordingFiles.finishingLimit(bytes: RecordingFiles.size(of: recording.url), secondsToMix: length)
         let url = try await RecordingFiles.publish(recording.url, into: library, by: .now + limit, remux: remux)
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds

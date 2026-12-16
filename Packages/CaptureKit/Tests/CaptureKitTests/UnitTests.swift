@@ -216,8 +216,9 @@ private func seconds(_ value: Double) -> CMTime { CMTime(seconds: value, preferr
     }
 
     @Test func finishingLimitGrowsWithTheFile() {
-        #expect(RecordingFiles.finishingLimit(bytes: 0) == .seconds(30))
-        #expect(RecordingFiles.finishingLimit(bytes: 1_900_000_000) == .seconds(220))
+        #expect(RecordingFiles.finishingLimit(bytes: 0, secondsToMix: 0) == .seconds(30))
+        #expect(RecordingFiles.finishingLimit(bytes: 1_900_000_000, secondsToMix: 0) == .seconds(220))
+        #expect(RecordingFiles.finishingLimit(bytes: 100_000_000, secondsToMix: 3 * 3600) == .seconds(400))
     }
 }
 
