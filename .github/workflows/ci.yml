@@ -1,0 +1,18 @@
+name: CI
+# Manual only: macOS runners use private-repo minutes at a 10x rate.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: make lint
+      - run: make test
+      - run: make project
+      - run: >
+          xcodebuild -project Chalkcast.xcodeproj -scheme Chalkcast -destination 'platform=macOS'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO build

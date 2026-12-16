@@ -1,0 +1,95 @@
+# Module contracts
+
+Public surface each package offers to `AppShell`. Names and shapes here are fixed so packages can be built in parallel; add to them freely, but update this file in the same PR when a listed item has to change.
+
+Because feature packages do not import each other, `SettingsStore` keeps other modules' enums as raw values and `AppShell` converts them. Enums that are stored in settings are therefore `String`-backed.
+
+## PlatformKit
+
+```swift
+enum Permission: CaseIterable { case screenRecording, camera, microphone }
+enum PermissionStatus { case notDetermined, denied, granted }
+@MainActor @Observable final class PermissionsManager {
+    init(provider: any PermissionProvider = SystemPermissionProvider())
+    func status(for: Permission) -> PermissionStatus
+    func refresh()
+    func request(_: Permission) async -> PermissionStatus
+    func openSystemSettings(for: Permission)
+}
+
+enum HotkeyAction: String, CaseIterable { case toggleDraw, toggleRecording, togglePause, toggleCamera, toggleWhiteboard, clearDrawings }
+@MainActor final class HotkeyManager { func setHandler(for: HotkeyAction, _: @escaping @MainActor () -> Void) }  // defaults from spec section 8
+// plus a SwiftUI recorder row usable from the settings window
+
+@MainActor @Observable final class SettingsStore { init(defaults: UserDefaults = .standard) }   // typed properties, changes apply live
+final class DiskSpaceMonitor { static func freeBytes(at: URL) throws -> Int64; func events(for: URL, interval: Duration) -> AsyncStream<DiskSpaceEvent> }
+enum LaunchAtLogin      // SMAppService wrapper
+enum Diagnostics        // text for the "Copy diagnostics" button
+```
+
+## AnnotationKit
+
+`Figure`, `StrokePoint` and `Canvas` as in spec 5.1 (`Canvas` is named `CanvasModel` in code, since SwiftUI owns `Canvas`). No AppKit; Core Graphics and Core Text types only.
+
+```swift
+enum Tool: String, CaseIterable { case pen, highlighter, fadePen, line, arrow, rect, ellipse, diamond, text, laser, eraser, select }
+protocol CanvasCommand: Sendable            // apply / revert
+@MainActor @Observable final class CanvasDocument { var canvas: CanvasModel { get }; func perform(_: any CanvasCommand); func undo(); func redo(); var canUndo: Bool; var canRedo: Bool; var revision: Int }
+@MainActor final class ToolController       // pointer down/moved/up + modifiers -> live figure, commands, selection; text editing begin/commit
+struct StrokeSmoother; struct StrokeOutline // lazy brush + pressure-aware outline
+enum HitTester
+struct BoardBackground; @MainActor @Observable final class WhiteboardDocument  // color, grid/lines/dots, pages
+```
+
+## AnnotationRender
+
+```swift
+protocol CanvasRenderer                     // committed layer + live layer (spec 5.4)
+final class CoreGraphicsCanvasRenderer, MetalCanvasRenderer
+final class CanvasLayerView: NSView         // hosts the CAMetalLayer, owns the display link, runs only while something animates
+```
+
+## CaptureKit
+
+```swift
+enum QualityPreset: String, CaseIterable { case small, standard, smooth, native }
+enum VideoCodec: String, CaseIterable { case hevc, h264 }
+enum CaptureTarget: Sendable { case display(CGDirectDisplayID), window(CGWindowID), region(CGDirectDisplayID, CGRect) }
+struct RecordingConfiguration: Sendable     // target, preset, codec, mic device id?, system audio, cursor, excluded window ids, output folder, title
+protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream); tests: SyntheticCaptureSource
+actor RecordingSession {
+    init(configuration: RecordingConfiguration, source: any CaptureSource)
+    nonisolated var events: AsyncStream<RecordingEvent> { get }   // level, duration, warning, stopped(error)
+    func prepare() async throws             // stream runs, frames dropped
+    func beginWriting() async throws
+    func pause() async; func resume() async
+    func stop() async throws -> FinishedRecording
+    func cancel() async
+}
+enum ShareableContent                       // list displays and windows
+enum MicrophoneDevices
+enum RecordingRecovery                      // list and recover .inprogress/ files
+enum Screenshotter
+```
+
+## CameraKit
+
+```swift
+enum BackgroundEffect: Sendable, Equatable { case none, blur(strength: Double), remove, replace(BackgroundReplacement) }
+enum BubbleShape: String { case circle, roundedRect }
+enum BubbleSize: String { case small, medium, large }
+struct BubbleGeometry                       // snap, clamp, resize math
+enum CameraDevices
+protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
+final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread
+final class CameraBubbleView: NSView        // CAMetalLayer, shape mask
+```
+
+## LibraryKit
+
+```swift
+@Model final class RecordingItem
+@MainActor final class LibraryStore { init(folder: URL, storeURL: URL?, thumbnailFolder: URL) /* nil storeURL = in memory */; add, rename, delete (to Trash), rescan, search, sort }
+enum ThumbnailGenerator; enum Trimmer; enum Exporter   // Trimmer is passthrough when possible; Exporter presets: original, 1080p, 720p
+enum RecordingFileName                      // "YYYY-MM-DD HH.mm – <title>.mp4"
+```
