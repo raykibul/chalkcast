@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import Testing
 
 @testable import CaptureKit
@@ -14,6 +15,13 @@ final class TemporaryLibrary: Sendable {
     /// Names of visible files.
     var files: [String] { names(in: url) }
     var inProgress: [String] { names(in: RecordingFiles.inProgressFolder(in: url)) }
+
+    var locks: [String] {
+        let folder = RecordingFiles.inProgressFolder(in: url)
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter {
+            $0.hasSuffix(".lock")
+        }
+    }
 
     private func names(in folder: URL) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }
@@ -44,10 +52,10 @@ struct Rig {
     init(
         _ configuration: RecordingConfiguration,
         script: SyntheticCaptureSource.Script = .init(),
-        remux: @escaping Remuxer = passthroughRemux
+        seams: RecordingSession.Seams = .init()
     ) {
         source = SyntheticCaptureSource(pace: .manual, script: script)
-        session = RecordingSession(configuration: configuration, source: source, remux: remux)
+        session = RecordingSession(configuration: configuration, source: source, seams: seams)
     }
 
     func advance(_ seconds: Double) async {
@@ -212,20 +220,105 @@ enum FFprobe {
         let format: Format
     }
 
-    static func report(_ url: URL) throws -> Report {
-        let process = Process()
-        process.executableURL = URL(filePath: path)
-        process.arguments = [
-            "-v", "error", "-show_streams", "-show_format", "-show_packets", "-of", "json", url.path,
-        ]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 0)
+    static func report(_ url: URL) async throws -> Report {
+        let child = try Child(
+            URL(filePath: path),
+            ["-v", "error", "-show_streams", "-show_format", "-show_packets", "-of", "json", url.path]
+        )
+        let data = try #require(await child.output(within: .seconds(60)))
+        #expect(await child.exit(within: .seconds(10)) == 0)
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Report.self, from: data)
     }
+}
+
+/// Another process, with a limit on every wait: `Process.waitUntilExit()` can hang although the process is gone.
+final class Child: Sendable {
+    private let firstChunk: Task<Data, Never>
+    private let allOutput: Task<Data, Never>
+    private let status: Task<Int32?, Never>
+    let processIdentifier: pid_t
+
+    init(_ executable: URL, _ arguments: [String]) throws {
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        let (chunks, chunkSink) = AsyncStream<Data>.makeStream()
+        let (firsts, firstSink) = AsyncStream<Data>.makeStream()
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                chunkSink.finish()
+                firstSink.finish()
+            } else {
+                chunkSink.yield(data)
+                firstSink.yield(data)
+                firstSink.finish()
+            }
+        }
+        let (exits, exitSink) = AsyncStream<Int32>.makeStream()
+        process.terminationHandler = { process in
+            exitSink.yield(
+                process.terminationReason == .uncaughtSignal ? -process.terminationStatus : process.terminationStatus
+            )
+            exitSink.finish()
+        }
+        firstChunk = Task { await firsts.first { _ in true } ?? Data() }
+        allOutput = Task { await chunks.reduce(into: Data()) { $0 += $1 } }
+        status = Task { await exits.first { _ in true } }
+        try process.run()
+        processIdentifier = process.processIdentifier
+    }
+
+    func firstOutput(within limit: Duration) async -> Data? { await value(firstChunk, limit) }
+    func output(within limit: Duration) async -> Data? { await value(allOutput, limit) }
+    /// The exit status, or minus the signal that ended the process. nil when it is still running after `limit`.
+    func exit(within limit: Duration) async -> Int32? { await value(status, limit) ?? nil }
+
+    /// Only does something while the process is known to run.
+    func killIfRunning() async {
+        if await exit(within: .milliseconds(50)) == nil { kill(processIdentifier, SIGKILL) }
+    }
+
+    private func value<T: Sendable>(_ task: Task<T, Never>, _ limit: Duration) async -> T? {
+        await outcome(of: task, by: .now + limit)?.get()
+    }
+}
+
+/// Something tests switch while a session runs.
+final class Switch: Sendable {
+    private let state: Mutex<Bool>
+    init(_ isOn: Bool) { state = Mutex(isOn) }
+    var isOn: Bool {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+}
+
+/// Delivers everything late, like a capture pipeline does.
+final class LateSource: CaptureSource {
+    let source: SyntheticCaptureSource
+    let delay: DispatchTimeInterval
+    private let queue = DispatchQueue(label: "late")
+
+    init(_ source: SyntheticCaptureSource, by delay: DispatchTimeInterval) {
+        self.source = source
+        self.delay = delay
+    }
+
+    func now() -> CMTime { source.now() }
+    func start(
+        _ configuration: RecordingConfiguration,
+        handler: @escaping @Sendable (CaptureOutput) -> Void
+    ) async throws -> CGSize {
+        try await source.start(configuration) { [queue, delay] output in
+            queue.asyncAfter(deadline: .now() + delay) { handler(output) }
+        }
+    }
+    func stop() async { await source.stop() }
+    func useDefaultMicrophone() async throws { try await source.useDefaultMicrophone() }
 }

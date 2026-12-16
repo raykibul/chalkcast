@@ -13,7 +13,8 @@ import Foundation
 ///
 /// When recording ends by itself (display unplugged, disk error), the file is finalized right away, `events` ends with
 /// `.stopped(error)`, and `stop()` returns the saved file. Keep the session until `stop()` or `cancel()` has returned.
-/// Wait for `stop()` before letting the app quit; if that is impossible, `RecordingRecovery` finds the file next time.
+/// Saving a long recording takes a few seconds, on slow disks more, so show that it is being saved. Wait for `stop()`
+/// before letting the app quit; if that is impossible, `RecordingRecovery` finds the file next time.
 public actor RecordingSession {
     private enum State {
         case idle, preparing, ready, recording, paused
@@ -43,13 +44,13 @@ public actor RecordingSession {
 
     private let configuration: RecordingConfiguration
     private let source: any CaptureSource
-    private let remux: Remuxer
+    private let seams: Seams
     private let frameDuration: CMTime
 
     private var state = State.idle
     private var videoSize = CGSize.zero
     private var writer: MovieWriter?
-    private var inProgressURL: URL?
+    private var claim: InProgressClaim?
     private var timeline = RecordingTimeline()
     private var finishTask: Task<FinishedRecording, any Error>?
     private var ticker: Task<Void, Never>?
@@ -76,13 +77,21 @@ public actor RecordingSession {
     private var lastLevelEvent = CMTime.negativeInfinity
 
     public init(configuration: RecordingConfiguration, source: any CaptureSource) {
-        self.init(configuration: configuration, source: source, remux: passthroughRemux)
+        self.init(configuration: configuration, source: source, seams: Seams())
     }
 
-    init(configuration: RecordingConfiguration, source: any CaptureSource, remux: @escaping Remuxer) {
+    /// What tests replace.
+    struct Seams: Sendable {
+        var remux: Remuxer = passthroughRemux
+        /// How long `stop()` may take for a file of so many bytes.
+        var finishingLimit: @Sendable (Int64) -> Duration = RecordingFiles.finishingLimit
+        var encoderAcceptsVideo: @Sendable () -> Bool = { true }
+    }
+
+    init(configuration: RecordingConfiguration, source: any CaptureSource, seams: Seams) {
         self.configuration = configuration
         self.source = source
-        self.remux = remux
+        self.seams = seams
         frameDuration = CMTime(value: 1, timescale: CMTimeScale(configuration.preset.framesPerSecond))
         (events, eventSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(512))
     }
@@ -90,7 +99,7 @@ public actor RecordingSession {
     deinit {
         ticker?.cancel()
         eventSink.finish()
-        if let inProgressURL { RecordingFiles.release(inProgressURL) }
+        claim?.release()
     }
 
     // MARK: - Control
@@ -107,12 +116,12 @@ public actor RecordingSession {
             if case .preparing = state {
                 end(with: error as? RecordingError ?? .captureStopped(error.localizedDescription), report: false)
             }
-            await source.stop()
+            await stopSource()
             throw endError ?? .invalidState
         }
         // Cancelled, or the capture died, while it was starting.
         guard case .preparing = state else {
-            await source.stop()
+            await stopSource()
             throw endError ?? .invalidState
         }
         do {
@@ -120,7 +129,7 @@ public actor RecordingSession {
         } catch {
             let failure = error as? RecordingError ?? .writingFailed(error.localizedDescription)
             end(with: failure, report: false)
-            await source.stop()
+            await stopSource()
             throw failure
         }
         state = .ready
@@ -130,20 +139,21 @@ public actor RecordingSession {
     /// Done ahead of time because setting up the encoder can take half a second.
     private func makeWriter() throws {
         let name = RecordingFiles.baseName(title: configuration.title, date: Date())
-        let url = RecordingFiles.reserveInProgress(in: configuration.outputFolder, baseName: name)
+        let (url, claim) = RecordingFiles.reserveInProgress(in: configuration.outputFolder, baseName: name)
         do {
             writer = try MovieWriter(
                 url: url,
                 size: videoSize,
                 configuration: configuration,
-                waitsForEncoder: !source.isRealTime
+                waitsForEncoder: !source.isRealTime,
+                acceptsVideo: seams.encoderAcceptsVideo
             )
         } catch {
-            RecordingFiles.release(url)
             try? FileManager.default.removeItem(at: url)
+            claim.release()
             throw error
         }
-        inProgressURL = url
+        self.claim = claim
     }
 
     /// Starts recording. The file begins with what is on screen now.
@@ -158,7 +168,7 @@ public actor RecordingSession {
         guard case .recording = state else { return }
         state = .paused
         requestedStart = nil
-        seedSegment()
+        seedSegment()  // now, because later the screen shows what is not recorded
         timeline.close(at: source.now())
     }
 
@@ -171,13 +181,16 @@ public actor RecordingSession {
 
     /// Ends the recording and returns the finished file, also when paused. Calling it again, or after the recording
     /// ended by itself, returns the same result. Throws `.nothingRecorded` when no frame had been recorded.
+    ///
+    /// Takes at most half a minute plus a tenth of a second per megabyte. When converting the file is not done by then,
+    /// the complete `.mov` is returned instead.
     public func stop() async throws -> FinishedRecording {
         switch state {
         case .recording, .paused:
             beginFinishing(error: nil)
         case .idle, .preparing, .ready:
             end(with: .nothingRecorded, report: true)
-            await source.stop()
+            await stopSource()
         case .finishing, .ended:
             break
         }
@@ -195,7 +208,7 @@ public actor RecordingSession {
             break
         case .idle, .preparing, .ready, .recording, .paused:
             end(with: .cancelled, report: false)
-            await source.stop()
+            await stopSource()
         }
     }
 
@@ -222,7 +235,12 @@ public actor RecordingSession {
         writer.cancel()
         self.writer = nil
         try? FileManager.default.removeItem(at: writer.url)
-        RecordingFiles.release(writer.url)
+        claim?.release()
+    }
+
+    /// Stops the capture without letting it hold up anything for long.
+    private func stopSource() async {
+        _ = await outcome(of: Task { [source] in await source.stop() }, by: .now + .seconds(5))
     }
 
     // MARK: - Samples
@@ -262,7 +280,7 @@ public actor RecordingSession {
             beginFinishing(error: error)
         case .idle, .preparing, .ready:
             end(with: error, report: true)
-            Task { await source.stop() }
+            Task { await stopSource() }
         case .finishing, .ended:
             break
         }
@@ -283,7 +301,8 @@ public actor RecordingSession {
     private func openSegment(at time: CMTime) {
         requestedStart = nil
         timeline.open(at: time)
-        unseededStart = timeline.segments.last?.fileStart
+        // The file itself has to start with a picture, even if none could be written before a pause.
+        unseededStart = lastVideoTime == nil ? .zero : timeline.segments.last?.fileStart
     }
 
     private func handleFrame(_ pixels: CVPixelBuffer, at time: CMTime) {
@@ -358,6 +377,10 @@ public actor RecordingSession {
     private func tick(at now: CMTime) {
         guard now >= lastTick else { return }
         lastTick = now
+        if case .paused = state, let start = unseededStart, let recordedFrame {
+            // The encoder was too busy when the pause began.
+            write(recordedFrame.pixels, at: start, isRepeat: true)
+        }
         guard case .recording = state, let writer, timeline.isOpen, let fileNow = timeline.fileTime(for: now) else {
             return
         }
@@ -435,13 +458,17 @@ public actor RecordingSession {
     /// Fixes the end of the recording at this moment and starts writing the rest of the file.
     private func beginFinishing(error: RecordingError?) {
         let now = source.now()
+        // While paused, `latestFrame` is not part of the recording.
+        if case .recording = state, unseededStart != nil { recordedFrame = latestFrame }
         timeline.close(at: now)
         state = .finishing
         requestedStart = nil
         ticker?.cancel()
+        let size = writer.map { RecordingFiles.size(of: $0.url) } ?? 0
+        let deadline = ContinuousClock.now + seams.finishingLimit(size)
         finishTask = Task {
             do {
-                let recording = try await finish(drains: error == nil)
+                let recording = try await finish(drains: error == nil, by: deadline)
                 eventSink.yield(.stopped(error))
                 eventSink.finish()
                 return recording
@@ -453,8 +480,8 @@ public actor RecordingSession {
         }
     }
 
-    private func finish(drains: Bool) async throws -> FinishedRecording {
-        guard let writer else { throw RecordingError.invalidState }
+    private func finish(drains: Bool, by deadline: ContinuousClock.Instant) async throws -> FinishedRecording {
+        guard let writer, let claim else { throw RecordingError.invalidState }
         let end = max(timeline.duration(at: .positiveInfinity), frameDuration)
         if drains, source.isRealTime, !timeline.segments.isEmpty {
             // The last words are still on their way from the microphone.
@@ -465,43 +492,57 @@ public actor RecordingSession {
         // From here on samples are ignored.
         self.writer = nil
         Task { await source.stop() }
-        defer { RecordingFiles.release(writer.url) }
 
         if timeline.segments.isEmpty {
-            writer.cancel()
-            try? FileManager.default.removeItem(at: writer.url)
+            discard(writer)
             throw RecordingError.nothingRecorded
         }
-        await writeLastFrame(to: writer, end: end)
-        writer.fillAudio(to: end)
-        try await writer.finish(at: end)
-
+        let movie = writer.url
+        let library = configuration.outputFolder
+        let completion = Task {
+            await writeLastFrame(to: writer, end: end, by: deadline)
+            writer.fillAudio(to: end)
+            try await writer.finish(at: end, by: deadline)
+        }
         let url: URL
         do {
-            url = try await RecordingFiles.publish(writer.url, into: configuration.outputFolder, remux: remux)
+            switch await outcome(of: completion, by: deadline) {
+            case .success:
+                url = try await RecordingFiles.publish(movie, into: library, by: deadline, remux: seams.remux)
+            case .failure(let error):
+                throw error
+            case nil:
+                // All fragments are on disk, and the writer completes the file wherever it is moved.
+                log.error("Finishing the mov takes too long, handing it over as it is")
+                let name = movie.deletingPathExtension().lastPathComponent
+                url = try RecordingFiles.move(movie, into: library, baseName: name)
+            }
         } catch {
-            throw RecordingError.writingFailed(error.localizedDescription)
+            // The movie stays for recovery, but not before the writer has let go of it.
+            Task {
+                _ = await completion.result
+                claim.release()
+            }
+            throw error as? RecordingError ?? .writingFailed(error.localizedDescription)
         }
+        claim.release()
         return FinishedRecording(url: url, duration: end.seconds, videoSize: videoSize, statistics: statistics)
     }
 
     /// Repeats the last frame right before `end`, so that the video track is as long as the recording even if the
     /// screen has not changed for an hour.
-    private func writeLastFrame(to writer: MovieWriter, end: CMTime) async {
-        // Stopped within moments of a resume: that stretch still needs its picture.
-        if let start = unseededStart, let latestFrame, start < end {
-            recordedFrame = latestFrame
-            await writer.waitForVideo()
-            if writer.appendVideo(latestFrame.pixels, at: start, duration: .invalid) == .written {
-                lastVideoTime = start
-            }
-        }
+    private func writeLastFrame(to writer: MovieWriter, end: CMTime, by deadline: ContinuousClock.Instant) async {
         guard let frame = recordedFrame else { return }
         latestFrame = nil
         recordedFrame = nil
+        // Stopped within moments of a start or resume: that stretch still needs its picture.
+        if let start = unseededStart, start < end {
+            await writer.waitForVideo(by: deadline)
+            if writer.appendVideo(frame.pixels, at: start, duration: .invalid) == .written { lastVideoTime = start }
+        }
         let time = end - frameDuration
         if let lastVideoTime, lastVideoTime >= time { return }
-        await writer.waitForVideo()
+        await writer.waitForVideo(by: deadline)
         if writer.appendVideo(frame.pixels, at: max(time, .zero), duration: frameDuration) == .written {
             statistics.framesRepeated += 1
         }
