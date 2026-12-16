@@ -1,7 +1,319 @@
+import AVFoundation
+import AppKit
+import CaptureKit
+import PlatformKit
+import SwiftUI
+
 extension RecordingCoordinator {
-    func runSelfTest(_ test: SelfTest) async throws {}
+    /// Uses every window and the whole flow in the running app. With `--real-screen` it also proves which windows end up
+    /// in the video, recording nothing but a backdrop of its own.
+    func runSelfTest(_ test: SelfTest) async throws {
+        let settings = services.settings
+        settings.qualityPreset = QualityPreset.small.rawValue
+        settings.countdown = .three
+
+        if services.permissions.status(for: .screenRecording) != .granted { await testFixIt(test) }
+        _ = await services.permissions.request(.screenRecording)
+        _ = await services.permissions.request(.microphone)
+        guard services.permissions.status(for: .screenRecording) == .granted else {
+            test.check("screen recording is allowed", false, "grant it to this build to run this test")
+            return
+        }
+
+        await testPicker(test)
+        await testRegionSelector(test)
+        if services.configuration.usesRealScreen {
+            try await testVisibility(test)
+        } else {
+            try await testFlow(test)
+        }
+        await testMessages(test)
+        await test.snapshot(RecordingSettingsPane(services: services).frame(width: 560, height: 720), as: "settings")
+    }
+
+    private func testFixIt(_ test: SelfTest) async {
+        toggle()
+        await test.check("missing permission opens the fix-it window") { fixIt.panel?.isVisible == true }
+        test.check("did not start", phase == .notRecording)
+        if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it") }
+        fixIt.update(to: [.microphoneAccess(canAsk: false)])
+        if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it-microphone") }
+        fixIt.close()
+        await test.snapshot(bar, as: "bar-idle")
+    }
+
+    private var bar: some View { ControlBarView(services: services).padding(8) }
+
+    private func testPicker(_ test: SelfTest) async {
+        // With the real screen the previews would show private windows.
+        guard !services.configuration.usesRealScreen else { return }
+        picker.show(reason: "The display you recorded last is not connected.")
+        for tab in TargetPickerWindow.Tab.allCases {
+            picker.tab = tab
+            await picker.loaded()
+            if tab == .window, case .loaded(let list) = picker.windows, let first = list.first { targets.choose(first) }
+            if let view = picker.panel?.contentView {
+                await test.snapshot(view, as: "picker-\(tab.rawValue.lowercased())")
+            }
+        }
+        picker.close()
+        test.check("picker closes", picker.panel == nil)
+    }
+
+    /// The selector covers the screen, so it is open for moments only, and closes itself whatever happens here.
+    private func testRegionSelector(_ test: SelfTest) async {
+        guard let display = targets.displays.first else { return test.check("a display", false) }
+        let region = SavedRegion(displayUUID: display.uuid, rect: CGRect(x: 200, y: 160, width: 640, height: 400))
+        var results: [SavedRegion?] = []
+        let guardian = Task { [regionSelector] in
+            try? await Task.sleep(for: .seconds(3))
+            regionSelector.cancel()
+        }
+        regionSelector.open(on: targets.displays, startingWith: region) { results.append($0) }
+        if let view = regionSelector.views.first { await test.snapshot(view, as: "region") }
+        regionSelector.cancel()
+        guardian.cancel()
+        test.check("cancelled region leaves no window", results == [nil] && !regionSelector.isOpen)
+        targets.choose(region)
+        if !services.configuration.usesRealScreen {
+            picker.show()
+            await picker.loaded()
+            if let view = picker.panel?.contentView { await test.snapshot(view, as: "picker-area-chosen") }
+            picker.close()
+        }
+        targets.choose(display)
+    }
+
+    private func testFlow(_ test: SelfTest) async throws {
+        toggle()
+        await test.check("countdown starts") { phase == .countdown && countdown.panel.isVisible }
+        if let view = countdown.panel.contentView { await test.snapshot(view, as: "countdown") }
+        countdown.skip()
+        await test.check("recording starts") { phase == .recording }
+        test.check("countdown is gone", !countdown.panel.isVisible)
+        await test.check("timer runs", within: .seconds(4)) { elapsedSeconds >= 2 }
+        test.check("level arrives", meter.loudness > 0)
+        await test.snapshot(bar, as: "bar-recording")
+        togglePause()
+        await test.snapshot(bar, as: "bar-paused")
+        togglePause()
+        clicks.showRing(at: CGPoint(x: 200, y: 200))
+        confirmDiscard()
+        test.check("discard asks first", dialog.panel.isVisible && phase == .recording)
+        if let view = dialog.panel.contentView { await test.snapshot(view, as: "discard") }
+        dialog.press("Keep Recording")
+        stopRecording()
+        await test.check("recording stops", within: .seconds(10)) { phase == .notRecording }
+        guard let file = lastRecording else { return test.check("a file", false) }
+        let tracks = try await AVURLAsset(url: file.url).load(.tracks)
+        test.check("file has picture and sound", Set(tracks.map(\.mediaType)) == [.video, .audio])
+        test.check("file is in the sandbox", file.url.path.hasPrefix(folder.path))
+        test.check("no frames lost", file.statistics.framesDropped == 0, "\(file.statistics.framesDropped)")
+        test.check("screenshot", await captureScreenshot() != nil)
+        if let view = notices.panel.contentView { await test.snapshot(view, as: "screenshot-notice") }
+        notices.removeAll()
+    }
+
+    private func testMessages(_ test: SelfTest) async {
+        for problem in [RecordingProblem.microphoneSilent, .lowDiskSpace(freeBytes: 412_000_000)] {
+            notices.post(problem.notice)
+        }
+        if let view = notices.panel.contentView { await test.snapshot(view, as: "notices") }
+        notices.removeAll()
+        test.check("notices go away", !notices.panel.isVisible)
+    }
+
+    // MARK: What is in the video
+
+    /// Records a small backdrop window with other windows on it, and looks for each of them in the file.
+    private func testVisibility(_ test: SelfTest) async throws {
+        guard let display = targets.displays.first else { return test.check("a display", false) }
+        let settings = services.settings
+        settings.countdown = .off
+        settings.showsCursor = false
+        settings.highlightsClicks = true
+
+        // Everything recorded lies within this window, so the user's screen never gets into the file.
+        let area = CGRect(x: 120, y: 160, width: 800, height: 480)
+        let backdrop = Self.colored(
+            .gray,
+            frame: display.appKitRect(of: area.insetBy(dx: -6, dy: -6)),
+            belowOverlay: true
+        )
+        // Stands for the drawing overlay: a window at its level that is not registered as hidden.
+        let drawing = Self.colored(
+            .red,
+            frame: display.appKitRect(of: CGRect(x: 160, y: 200, width: 120, height: 60)),
+            belowOverlay: false
+        )
+        let barPanel = RecordingPanel(.floating, title: "Controls", level: .controlBar)
+        barPanel.setContent(bar.frame(width: 220, height: 60).background(.white))
+        services.captureExclusions.add(barPanel)
+        defer {
+            for window in [backdrop, drawing, barPanel] { window.close() }
+            services.captureExclusions.remove(barPanel)
+        }
+        func spot(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            display.appKitRect(of: CGRect(x: x, y: y, width: 0, height: 0)).origin
+        }
+        backdrop.orderFrontRegardless()
+        drawing.orderFrontRegardless()
+        barPanel.setFrameOrigin(spot(400, 280))
+        barPanel.orderFrontRegardless()
+        targets.choose(SavedRegion(displayUUID: display.uuid, rect: area))
+        try await Task.sleep(for: .milliseconds(300))
+
+        startRecording()
+        await test.check("real recording starts", within: .seconds(8)) { phase == .recording }
+        guard phase == .recording else { return cancelStart() }
+        test.check("microphone stays off", !recordsMicrophone)
+        try await Task.sleep(for: .seconds(1))
+        let shownAt = elapsedSeconds
+        // Never on screen before in this process: the hardest case for keeping it out of every frame.
+        notices.area = CGRect(origin: spot(560, 480), size: .zero).insetBy(dx: -200, dy: -60)
+        notices.post(RecordingProblem.microphoneSilent.notice)
+        countdown.panel.setContent(Color.green.frame(width: 160, height: 120))
+        countdown.panel.setFrameOrigin(spot(680, 560))
+        countdown.panel.orderFrontRegardless()
+        for _ in 0..<4 {
+            clicks.showRing(at: spot(240, 540))
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        countdown.panel.orderOut(nil)
+        stopRecording()
+        await test.check("real recording stops", within: .seconds(10)) { phase == .notRecording }
+        notices.removeAll()
+        guard let file = lastRecording else { return test.check("a file", false) }
+
+        let frames = try await VideoProbe.frames(of: file.url)
+        let scale = file.videoSize.width / area.width
+        func share(_ rect: CGRect, _ matches: (VideoProbe.Color) -> Bool) -> [Double] {
+            let local = rect.offsetBy(dx: -area.minX, dy: -area.minY)
+            return frames.map { $0.share(of: local.applying(.init(scaleX: scale, y: scale)), matches) }
+        }
+        let isBackdrop: (VideoProbe.Color) -> Bool = { $0.isNear(red: 0.5, green: 0.5, blue: 0.5) }
+        let barRect = CGRect(x: 400, y: 210, width: 220, height: 80)
+        let noticeRect = CGRect(x: 400, y: 400, width: 360, height: 140)
+        let countdownRect = CGRect(x: 680, y: 430, width: 160, height: 130)
+        let drawingRect = CGRect(x: 165, y: 205, width: 110, height: 50)
+        let ringRect = CGRect(x: 200, y: 500, width: 80, height: 80)
+        func worst(_ values: [Double]) -> Double { values.min() ?? 0 }
+        test.check("enough frames", frames.count > 20, "\(frames.count), notice shown at \(shownAt) s")
+        let drawingShare = worst(share(drawingRect) { $0.red > 0.6 && $0.green < 0.4 })
+        test.check("a drawing is in every frame", drawingShare > 0.95, "\(drawingShare)")
+        let ringFrames = share(ringRect) { $0.red > 0.6 && $0.green > 0.5 && $0.blue < 0.45 }.count { $0 > 0.05 }
+        test.check("click rings are in the video", ringFrames >= 8, "\(ringFrames) frames")
+        for (name, rect) in [("control bar", barRect), ("notice", noticeRect), ("countdown", countdownRect)] {
+            let values = share(rect, isBackdrop)
+            let visible = values.count { $0 < 0.99 }
+            test.check("\(name) is in no frame", visible == 0, "visible in \(visible) of \(values.count)")
+        }
+        test.save(frames[frames.count * 3 / 4].image, as: "video-frame")
+        try FileManager.default.removeItem(at: file.url)
+    }
+
+    private static func colored(_ color: NSColor, frame: CGRect, belowOverlay: Bool) -> NSWindow {
+        let overlay = NSWindow.Level.drawingOverlay
+        let panel = RecordingPanel(
+            .clickThrough,
+            title: "Self-Test",
+            level: belowOverlay ? .init(rawValue: overlay.rawValue - 1) : overlay
+        )
+        let view = NSView()
+        view.wantsLayer = true
+        view.layer?.backgroundColor = color.usingColorSpace(.sRGB)?.cgColor
+        panel.contentView = view
+        panel.setFrame(frame, display: true)
+        return panel
+    }
+}
+
+/// Reads colors from the frames of a movie.
+private enum VideoProbe {
+    struct Color {
+        var red: Double
+        var green: Double
+        var blue: Double
+
+        func isNear(red: Double, green: Double, blue: Double) -> Bool {
+            abs(self.red - red) < 0.08 && abs(self.green - green) < 0.08 && abs(self.blue - blue) < 0.08
+        }
+    }
+
+    struct Frame {
+        let image: CGImage
+        private let pixels: [UInt8]
+
+        init?(_ image: CGImage) {
+            let (width, height) = (image.width, image.height)
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let drawn = pixels.withUnsafeMutableBytes { buffer in
+                let context = CGContext(
+                    data: buffer.baseAddress,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                context?.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return context != nil
+            }
+            guard drawn else { return nil }
+            self.image = image
+            self.pixels = pixels
+        }
+
+        /// The part of `rect` (origin at the top left) whose pixels match.
+        func share(of rect: CGRect, _ matches: (Color) -> Bool) -> Double {
+            let area = rect.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            var (found, all) = (0, 0)
+            for y in stride(from: Int(area.minY), to: Int(area.maxY), by: 2) {
+                for x in stride(from: Int(area.minX), to: Int(area.maxX), by: 2) {
+                    let index = (y * image.width + x) * 4
+                    let color = Color(
+                        red: Double(pixels[index]) / 255,
+                        green: Double(pixels[index + 1]) / 255,
+                        blue: Double(pixels[index + 2]) / 255
+                    )
+                    all += 1
+                    if matches(color) { found += 1 }
+                }
+            }
+            return all == 0 ? 0 : Double(found) / Double(all)
+        }
+    }
+
+    /// Every frame, in order.
+    static func frames(of url: URL) async throws -> [Frame] {
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        var frames: [Frame] = []
+        var time = CMTime.zero
+        while time < duration {
+            if let image = try? await generator.image(at: time).image, let frame = Frame(image) { frames.append(frame) }
+            time = time + CMTime(value: 1, timescale: 30)
+        }
+        return frames
+    }
 }
 
 extension OnboardingController {
-    func runSelfTest(_ test: SelfTest) async throws {}
+    func runSelfTest(_ test: SelfTest) async throws {
+        show()
+        test.check("window opens", window?.isVisible == true)
+        for step in Step.allCases {
+            self.step = step
+            if let view = window?.contentView { await test.snapshot(view, as: "\(step)") }
+        }
+        finish()
+        test.check("window closes", window == nil)
+        for status in [PermissionStatus.notDetermined, .denied] {
+            await test.snapshot(PermissionStatusLabel(status: status).padding(), as: "status-\(status)")
+        }
+    }
 }
