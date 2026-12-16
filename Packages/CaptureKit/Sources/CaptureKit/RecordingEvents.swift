@@ -48,6 +48,8 @@ public enum RecordingError: Error, Sendable, Equatable {
     /// The display or window to record does not exist (any more), or the region is outside the display.
     case targetUnavailable
     case noMicrophone
+    /// The camera of a camera-only recording can't be opened or stopped working.
+    case cameraUnavailable
     /// The output folder cannot be created or written to.
     case folderNotWritable
     /// The call does not fit the session's state, such as `beginWriting()` before `prepare()`.
@@ -74,6 +76,7 @@ extension RecordingError: LocalizedError {
         case .microphoneNotPermitted: "Chalkcast is not allowed to use the microphone."
         case .targetUnavailable: "The screen or window to record is not available."
         case .noMicrophone: "No microphone is connected."
+        case .cameraUnavailable: "The camera can't be used. Another app may be using it."
         case .folderNotWritable: "Chalkcast can't write to the recordings folder."
         case .invalidState: "The recording is not in a state that allows this."
         case .nothingRecorded: "The recording was stopped before anything was recorded."

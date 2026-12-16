@@ -5,10 +5,14 @@ import SwiftUI
 /// Owns the floating control bar panel (spec S2).
 @MainActor
 final class ControlBarController: FeatureCoordinator {
-    private unowned let services: AppServices
+    private weak var services: AppServices?
+    private let settings: SettingsStore
     private(set) var panel: FloatingPanel?
 
-    init(services: AppServices) { self.services = services }
+    init(services: AppServices) {
+        self.services = services
+        settings = services.settings
+    }
 
     func start() {
         NotificationCenter.default.addObserver(
@@ -18,9 +22,9 @@ final class ControlBarController: FeatureCoordinator {
             object: nil
         )
         observeChanges(of: self) {
-            _ = $0.services.settings.showsControlBar
+            _ = $0.settings.showsControlBar
         } then: {
-            $0.services.settings.showsControlBar ? $0.show() : $0.hide()
+            $0.settings.showsControlBar ? $0.show() : $0.hide()
         }
     }
 
@@ -30,7 +34,7 @@ final class ControlBarController: FeatureCoordinator {
     }
 
     private func show() {
-        guard panel == nil else { return }
+        guard panel == nil, let services else { return }
         let view = ControlBarView(
             services: services,
             onDrag: { [weak self] in self?.drag(to: $0) },
@@ -56,7 +60,7 @@ final class ControlBarController: FeatureCoordinator {
     /// moves to the main one until the display is back.
     @objc private func place() {
         guard let panel, let main = NSScreen.screens.first else { return }
-        let saved = services.settings.controlBarPosition
+        let saved = settings.controlBarPosition
         let screen = NSScreen.screens.first { $0.displayUUID == saved?.displayUUID } ?? main
         let area = screen.visibleFrame
         let center =
@@ -86,7 +90,7 @@ final class ControlBarController: FeatureCoordinator {
             x: (panel.frame.midX - area.minX) / area.width,
             y: (panel.frame.midY - area.minY) / area.height
         )
-        services.settings.controlBarPosition = WindowPosition(displayUUID: screen.displayUUID, center: center)
+        settings.controlBarPosition = WindowPosition(displayUUID: screen.displayUUID, center: center)
     }
 
     /// The content changed, for example because the whiteboard's buttons appeared. The left edge stays, so that the
@@ -106,7 +110,7 @@ final class ControlBarController: FeatureCoordinator {
     // MARK: Self-test
 
     func selfTest(_ test: SelfTest) async throws {
-        guard let panel, let content = panel.contentView, let area = panel.screen?.visibleFrame else {
+        guard let services, let panel, let content = panel.contentView, let area = panel.screen?.visibleFrame else {
             test.check("the bar is on screen", false)
             return
         }
@@ -199,9 +203,9 @@ final class ControlBarController: FeatureCoordinator {
             "a second click opens the color panel above the overlay",
             colors.isVisible && colors.level > .drawingOverlay
         )
-        testColorPanel(test, colors)
+        testColorPanel(test, colors, services)
 
-        await testSettings(test)
+        await testSettings(test, services)
         await test.snapshot(SettingsTestPane(content: GeneralSettingsPane(services: services)), as: "settings-general")
         await test.snapshot(SettingsTestPane(content: DrawingSettingsPane(services: services)), as: "settings-drawing")
         await test.snapshot(
@@ -211,8 +215,7 @@ final class ControlBarController: FeatureCoordinator {
     }
 
     /// The app has one color panel for the custom color and every color well.
-    private func testColorPanel(_ test: SelfTest, _ panel: NSColorPanel) {
-        let settings = services.settings
+    private func testColorPanel(_ test: SelfTest, _ panel: NSColorPanel, _ services: AppServices) {
         panel.color = .systemGreen
         let custom = settings.customColor
         test.check(
@@ -240,7 +243,7 @@ final class ControlBarController: FeatureCoordinator {
         window.close()
     }
 
-    private func testSettings(_ test: SelfTest) async {
+    private func testSettings(_ test: SelfTest, _ services: AppServices) async {
         services.settings.showsInDock = true
         await test.check("the Dock icon can be shown") { NSApp.activationPolicy() == .regular }
         services.settings.showsInDock = false

@@ -15,6 +15,9 @@ struct Microphone: Identifiable, Equatable, Sendable {
 @MainActor
 struct RecordingEnvironment {
     var makeSource: @MainActor () -> any CaptureSource
+    var camera: @MainActor (AppServices) -> CameraCoordinator = { $0.camera }
+    /// The sound of a camera recording. Only `.microphone` is used.
+    var makeMicrophone: @MainActor () -> any CaptureSource = { generatedMicrophone() }
     var catalog: any TargetCatalog
     var displays: @MainActor () -> [RecordableDisplay] = RecordableDisplay.connected
     /// Connected microphones; listing them does not switch any on.
@@ -27,8 +30,17 @@ struct RecordingEnvironment {
     var pasteboard: NSPasteboard
     /// One step of the countdown.
     var countdownBeat = Duration.seconds(1)
+    /// Before trying again to tell the capture which windows to show. Grows with every attempt.
+    var windowRetryDelay = Duration.milliseconds(300)
     /// Tests keep windows off the screen.
     var orderFront: @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
+
+    static func generatedMicrophone() -> SyntheticCaptureSource {
+        var script = SyntheticCaptureSource.Script()
+        // Its picture is not used.
+        script.screenSize = CGSize(width: 64, height: 36)
+        return SyntheticCaptureSource(script: script)
+    }
 
     static func standard(for configuration: LaunchConfiguration) -> RecordingEnvironment {
         let isSandboxed = configuration.sandboxFolder != nil
@@ -37,6 +49,10 @@ struct RecordingEnvironment {
         if configuration.usesRealScreen {
             return RecordingEnvironment(
                 makeSource: { ScreenCaptureSource() },
+                makeMicrophone: {
+                    if configuration.usesRealCameraAndMicrophone { return MicrophoneCaptureSource() }
+                    return generatedMicrophone()
+                },
                 catalog: ScreenTargetCatalog(),
                 microphones: { isSandboxed ? [] : Microphone.connected() },
                 allowsMicrophone: configuration.usesRealCameraAndMicrophone,

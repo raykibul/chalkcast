@@ -33,6 +33,15 @@ protocol CameraHardware: AnyObject, Sendable {
     func unwatch()
 }
 
+/// Cameras stamp pictures with the clock of their capture session, which need not be the Mac's.
+enum HostTime {
+    static func convert(_ time: CMTime, from clock: (any CMSyncProtocol)?) -> CMTime {
+        guard let clock else { return time }
+        let converted = clock.convertTime(time, to: CMClockGetHostTimeClock())
+        return converted.isNumeric ? converted : time
+    }
+}
+
 /// `AVCaptureSession` at 720p, 30 fps, BGRA.
 // @unchecked: the variables are used exclusively on the queue of the owning CaptureSessionFrameSource.
 final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
@@ -55,7 +64,7 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
 
         let session = AVCaptureSession()
         let output = AVCaptureVideoDataOutput()
-        let receiver = FrameReceiver(onFrame: handlers.onFrame)
+        let receiver = FrameReceiver(session: session, onFrame: handlers.onFrame)
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.setSampleBufferDelegate(receiver, queue: queue)
@@ -126,10 +135,15 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
     }
 }
 
-private final class FrameReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, Sendable {
+private final class FrameReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    // @unchecked: the session is only asked for its clock, which any thread may do. Weak, because it owns this object.
+    private weak let session: AVCaptureSession?
     private let onFrame: @Sendable (CameraFrame) -> Void
 
-    init(onFrame: @escaping @Sendable (CameraFrame) -> Void) { self.onFrame = onFrame }
+    init(session: AVCaptureSession, onFrame: @escaping @Sendable (CameraFrame) -> Void) {
+        self.session = session
+        self.onFrame = onFrame
+    }
 
     func captureOutput(
         _ output: AVCaptureOutput,
@@ -137,6 +151,9 @@ private final class FrameReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        onFrame(CameraFrame(pixelBuffer: pixelBuffer, time: CMSampleBufferGetPresentationTimeStamp(sampleBuffer)))
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        onFrame(
+            CameraFrame(pixelBuffer: pixelBuffer, time: HostTime.convert(time, from: session?.synchronizationClock))
+        )
     }
 }

@@ -2,6 +2,7 @@ import AppKit
 import CoreMedia
 import LibraryKit
 import Observation
+import PlatformKit
 
 /// Library and review windows, and the list of recordings behind them.
 @MainActor
@@ -20,7 +21,12 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// False until the first look at the folder is done.
     private(set) var hasScanned = false
 
-    @ObservationIgnored unowned let services: AppServices
+    /// The services own this object, but a question or a scan can keep it alive a little longer than them. So it has a
+    /// share in what it needs at any time, and reaches the other features only while they exist.
+    @ObservationIgnored private(set) weak var services: AppServices?
+    @ObservationIgnored let configuration: LaunchConfiguration
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored let questions: OpenQuestions
     @ObservationIgnored let thumbnails = ThumbnailLoader()
     @ObservationIgnored private(set) var reviews: [UUID: ReviewController] = [:]
     @ObservationIgnored private(set) var libraryWindow: HostedWindow?
@@ -32,7 +38,13 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// Answers questions in tests.
     @ObservationIgnored var answer: ((Prompt.Question) -> Int)?
 
-    var prompt: Prompt { Prompt(services: services, answer: answer) }
+    var prompt: Prompt {
+        Prompt(
+            questions: questions,
+            uncoverWindows: { [weak services] in services?.annotation.uncoverWindows() },
+            answer: answer
+        )
+    }
 
     convenience init(services: AppServices) {
         let (configuration, settings) = (services.configuration, services.settings)
@@ -42,6 +54,9 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// `folderSetting` must read observable properties: the library follows when they change.
     init(services: AppServices, folderSetting: @escaping @MainActor () -> URL) {
         self.services = services
+        configuration = services.configuration
+        settings = services.settings
+        questions = services.questions
         self.folderSetting = folderSetting
     }
 
@@ -64,7 +79,6 @@ final class LibraryCoordinator: FeatureCoordinator {
     }
 
     private func openStore() {
-        let configuration = services.configuration
         let folder = folderSetting()
         let database = configuration.applicationSupportFolder.appending(path: "Library.store")
         do {
@@ -77,7 +91,6 @@ final class LibraryCoordinator: FeatureCoordinator {
     }
 
     private func makeStore(folder: URL, database: URL?) throws -> LibraryStore {
-        let configuration = services.configuration
         guard let sandbox = configuration.sandboxFolder else {
             return try LibraryStore(
                 folder: folder,
@@ -155,6 +168,7 @@ final class LibraryCoordinator: FeatureCoordinator {
     func showLibrary() {
         rescan()
         if let libraryWindow { return libraryWindow.show() }
+        guard let services else { return }
         let hosted = HostedWindow(
             LibraryView(library: self),
             size: CGSize(width: 900, height: 620),
@@ -193,7 +207,7 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// Opens the review window of a recording, or brings it to the front.
     func review(_ id: UUID, isNew: Bool = false) {
         if let open = reviews[id] { return open.hosted.show() }
-        guard let model = ReviewModel(id: id, library: self) else { return }
+        guard services != nil, let model = ReviewModel(id: id, library: self) else { return }
         let review = ReviewController(model: model, library: self, startsWithTitle: isNew)
         reviews[id] = review
         review.hosted.didClose = { [weak self] in
@@ -267,6 +281,15 @@ final class LibraryCoordinator: FeatureCoordinator {
             return await reviews[first.id]?.export(.original, isSettled: true).map { [$0] } ?? []
         default: return []
         }
+    }
+
+    /// Whether these recordings can be dragged to another app right now. A drag can't wait for an answer, so if one is
+    /// needed, for example about a trim that was not saved, this asks and the teacher drags again afterwards.
+    func mayDrag(_ ids: [UUID]) -> Bool {
+        let unsettled = ids.compactMap { reviews[$0] }.filter { !$0.isSettledForDrag }
+        guard !unsettled.isEmpty else { return true }
+        Task { for review in unsettled where !(await review.settle(before: .dragging)) { return } }
+        return false
     }
 
     /// Where to ask something: `window`, or the library if there is none.

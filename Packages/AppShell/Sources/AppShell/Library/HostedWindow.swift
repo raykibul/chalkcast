@@ -9,11 +9,13 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     /// Asked for every way of closing that the user has.
     var shouldClose: () -> Bool = { true }
     var didClose: () -> Void = {}
+    /// Asked before the file is dragged out of the title bar.
+    var mayDragDocument: () -> Bool = { true }
 
-    private unowned let services: AppServices
+    private weak var services: AppServices?
 
     /// `frameName` remembers size and position between launches.
-    init(_ content: some View, size: CGSize, minimumSize: CGSize, frameName: String, services: AppServices) {
+    init(_ content: some View, size: CGSize, minimumSize: CGSize, frameName: String, services: AppServices?) {
         self.services = services
         // The host overwrites the minimum size of the window, so it has to come from the content.
         let host = NSHostingController(
@@ -32,7 +34,7 @@ final class HostedWindow: NSObject, NSWindowDelegate {
         window.setContentSize(size)
         window.center()
         // Frames are stored in the standard defaults, which a sandboxed run must not touch.
-        if services.configuration.sandboxFolder == nil, !window.setFrameAutosaveName(frameName) {
+        if let services, services.configuration.sandboxFolder == nil, !window.setFrameAutosaveName(frameName) {
             window.setFrameUsingName(frameName)
             window.setFrameTopLeftPoint(window.cascadeTopLeft(from: .zero))
             window.setFrameOrigin(CGPoint(x: window.frame.minX + 24, y: window.frame.minY - 24))
@@ -41,13 +43,20 @@ final class HostedWindow: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        services.annotation.uncoverWindows()
+        services?.annotation.uncoverWindows()
         window.bringToFront()
     }
 
     func windowDidBecomeKey(_ notification: Notification) { didBecomeKey() }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { shouldClose() }
+
+    func window(
+        _ window: NSWindow,
+        shouldDragDocumentWith event: NSEvent,
+        from dragImageLocation: NSPoint,
+        with pasteboard: NSPasteboard
+    ) -> Bool { mayDragDocument() }
 
     func windowWillClose(_ notification: Notification) {
         didClose()

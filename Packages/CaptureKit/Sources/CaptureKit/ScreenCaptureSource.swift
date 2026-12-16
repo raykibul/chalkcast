@@ -240,6 +240,8 @@ struct CapturePicture {
         case .region(let id, let rect):
             filter = try displayFilter(id)
             area = try Self.clampedRegion(rect, displaySize: filter.contentRect.size)
+        case .camera:
+            throw RecordingError.targetUnavailable
         }
         sourceRect = area
         let scale = CGFloat(filter.pointPixelScale)

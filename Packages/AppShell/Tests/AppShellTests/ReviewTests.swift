@@ -140,6 +140,134 @@ import Testing
         )
     }
 
+    // MARK: - Dragging
+
+    @Test func draggingAsksAboutAnUnsavedTrimFirst() async throws {
+        let model = try #require(try await openedReview())
+        let review = try #require(library.reviews[model.id])
+        #expect(library.mayDrag([model.id]) && script.questions.isEmpty)
+
+        model.moveTrimStart(to: 4)
+        #expect(!library.mayDrag([model.id]))
+        #expect(await eventually { self.script.titles == ["Trim the recording before dragging it?"] })
+        #expect(script.questions[0].message.hasSuffix("Then drag it again."))
+        #expect(await eventually { !review.isAsking })
+        #expect(!review.hosted.mayDragDocument(), "cancelled, so the next drag asks again")
+        #expect(await eventually { self.script.titles.count == 2 && !review.isAsking })
+
+        // The whole recording is fine, until another part is chosen.
+        script.answers = ["Use Whole Recording"]
+        #expect(!library.mayDrag([model.id]))
+        #expect(await eventually { review.isSettledForDrag })
+        #expect(library.mayDrag([model.id]) && review.hosted.mayDragDocument())
+        #expect(script.titles.count == 3)
+        model.moveTrimStart(to: 6)
+        script.answers = ["Trim First"]
+        #expect(!library.mayDrag([model.id]))
+        #expect(await eventually { !model.trim.isTrimmed && review.isSettledForDrag })
+        #expect(abs(try await duration(folder.appending(path: "Lesson.mp4")) - 2) < 0.15)
+        review.window.close()
+    }
+
+    @Test func draggingSavesATypedTitleFirst() async throws {
+        let model = try #require(try await openedReview())
+        model.titleDraft = "Algebra"
+        #expect(!library.mayDrag([model.id]))
+        #expect(await eventually { self.script.titles == ["The new title is saved"] }, "not refused without a word")
+        #expect(script.questions.first?.message == "Now drag the recording again.")
+        #expect(await eventually { self.library.reviews[model.id]?.isSettledForDrag == true })
+        #expect(try files() == ["Algebra.mp4"])
+        #expect(library.mayDrag([model.id]))
+
+        // Nothing to save, so nothing to wait for.
+        for title in ["Algebra", " "] {
+            model.titleDraft = title
+            #expect(library.mayDrag([model.id]))
+        }
+        #expect(script.titles.count == 1)
+        library.reviews[model.id]?.window.close()
+    }
+
+    @Test func draggingWhileAnExportKeepsTheTitleUnsavedSaysSo() async throws {
+        let review = try await review(SampleMovie(seconds: 600, frameRate: 1))
+        defer { close(review) }
+        review.askForDestination = { _, _ in exported }
+        let export = Task { await review.export(.hd720) }
+        #expect(await eventually { review.model.activity != nil })
+        review.model.titleDraft = "Algebra"
+        #expect(!review.isSettledForDrag)
+        _ = await review.settle(before: .dragging)
+        #expect(script.titles == ["The new title isn't saved yet"])
+        #expect(try files() == ["Lesson.mp4"])
+        await review.model.stopActivity()
+        _ = await export.value
+    }
+
+    /// The library's own review window, moved off the screen.
+    private func openedReview() async throws -> ReviewModel? {
+        try await SampleMovie(seconds: 8, keyframeInterval: 2).write(to: folder.appending(path: "Lesson.mp4"))
+        library.start()
+        await library.waitForScan()
+        let id = try #require(library.store?.recordings.first?.id)
+        library.review(id)
+        library.reviews[id]?.window.orderOut(nil)
+        return library.reviews[id]?.model
+    }
+
+    // MARK: - Life time
+
+    /// Questions, scans and windows can outlast the services for a moment.
+    @Test func workGoesOnAlthoughTheServicesAreGone() async throws {
+        let sandbox = try Sandbox()
+        try await SampleMovie(seconds: 4).write(to: sandbox.folder.appending(path: "Library/Lesson.mp4"))
+        var services: AppServices? = sandbox.makeServices()
+        weak let gone = services
+        let library = try #require(services?.library)
+        let annotation = try #require(services?.annotation)
+        let controlBar = try #require(services?.controlBar)
+        let quitController = try #require(services?.quitController)
+        library.answer = { question in question.choices.count - 1 }
+        library.start()
+        await library.waitForScan()
+        let id = try #require(library.store?.recordings.first?.id)
+        let model = try #require(ReviewModel(id: id, library: library))
+        let review = ReviewController(model: model, library: library, startsWithTitle: false)
+
+        services = nil
+        #expect(gone == nil)
+        model.titleDraft = "Algebra"
+        #expect(await review.commitTitle())
+        #expect(library.summary(id)?.title == "Algebra")
+        #expect(await review.filesToShare().count == 1)
+        model.moveTrimStart(to: 2)
+        #expect(!review.isSettledForDrag)
+        library.rescan()
+        await library.waitForScan()
+        library.showLibrary()
+        library.review(id)
+        #expect(library.libraryWindow == nil && library.reviews.isEmpty)
+        #expect(await library.prepareToQuit())
+        review.window.close()
+        model.close()
+        library.stop()
+
+        annotation.pickWidth(2)
+        annotation.pick(.palette(1))
+        annotation.uncoverWindows()
+        #expect(annotation.mode == .idle)
+        #expect(await annotation.prepareToQuit())
+        annotation.stop()
+        controlBar.start()
+        #expect(controlBar.panel == nil)
+        controlBar.stop()
+        let isReady = await withCheckedContinuation { continuation in
+            _ = quitController.shouldTerminate { continuation.resume(returning: $0) }
+        }
+        #expect(isReady)
+    }
+
+    // MARK: - More about unsaved trims
+
     @Test func stoppingAnExportStillAsksAboutTheTrim() async throws {
         let review = try await review(SampleMovie(seconds: 600, frameRate: 1))
         defer { close(review) }

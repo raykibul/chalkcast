@@ -9,6 +9,10 @@ enum RecordingProblem: Equatable, Identifiable {
     case lowDiskSpace(freeBytes: Int64)
     case driveMissing
     case droppingFrames
+    /// The capture could not be told about a window that viewers should see.
+    case windowMissing
+    /// Only for recordings of the camera.
+    case cameraLost
 
     var id: String {
         switch self {
@@ -17,6 +21,8 @@ enum RecordingProblem: Equatable, Identifiable {
         case .lowDiskSpace: "low disk"
         case .driveMissing: "drive missing"
         case .droppingFrames: "dropping frames"
+        case .windowMissing: "window missing"
+        case .cameraLost: "camera lost"
         }
     }
 
@@ -60,6 +66,18 @@ enum RecordingProblem: Equatable, Identifiable {
                 "gauge.with.dots.needle.100percent",
                 "The video may stutter",
                 "This Mac can’t keep up. Close other apps, or choose a smaller quality for the next recording."
+            )
+        case .windowMissing:
+            make(
+                "eye.slash",
+                "A window may be missing from the video",
+                "Viewers may not see the camera, drawings or whiteboard you opened last. Chalkcast keeps trying to add it."
+            )
+        case .cameraLost:
+            make(
+                "video.slash.fill",
+                "Your camera is off or disconnected",
+                "The video shows its last picture, and your voice is still recorded. The picture returns with the camera."
             )
         }
     }

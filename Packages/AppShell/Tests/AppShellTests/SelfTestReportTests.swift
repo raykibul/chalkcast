@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Synchronization
 import Testing
@@ -29,5 +30,30 @@ import Testing
         #expect(await eventually { quits.load(ordering: .relaxed) == 1 })
         let written = try String(contentsOf: sandbox.folder.appending(path: "report.json"), encoding: .utf8)
         #expect(written.contains("Third") && !written.contains("First"))
+    }
+}
+
+@MainActor
+@Suite struct SnapshotTests {
+    @Test(arguments: [(NSAppearance.Name.aqua, false), (.darkAqua, true)])
+    func aTransparentPictureGetsTheWindowsBackground(appearance: NSAppearance.Name, isDark: Bool) throws {
+        let empty = try #require(
+            NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: 4,
+                pixelsHigh: 4,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            )?.cgImage
+        )
+        let image = try #require(empty.onWindowBackground(in: appearance))
+        let color = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 2, y: 2))
+        #expect(color.alphaComponent == 1)
+        #expect((color.brightnessComponent < 0.5) == isDark)
     }
 }

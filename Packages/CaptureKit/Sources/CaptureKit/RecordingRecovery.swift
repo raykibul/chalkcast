@@ -40,10 +40,18 @@ public enum RecordingRecovery {
         return found.sorted { $0.startedAt > $1.startedAt }
     }
 
+    /// Deletes unfinished conversions that were given up or cut short, which nothing else would ever remove. Leaves every
+    /// recording alone, and everything that belongs to one being written, converted or recovered by any process. Call at
+    /// launch with the library folder.
+    @discardableResult
+    public static func removeLeftovers(in library: URL) async -> Int {
+        RecordingFiles.removeAbandonedConversions(in: library)
+    }
+
     /// Converts the recording to `.mp4` and moves it into `library`, returning where it is now. Falls back to the
     /// `.mov` like a normal stop. On an error the unfinished file stays in place.
     public static func recover(_ recording: InterruptedRecording, into library: URL) async throws -> FinishedRecording {
-        try await recover(recording, into: library, remux: passthroughRemux)
+        try await recover(recording, into: library, remux: convertForSharing)
     }
 
     static func recover(
@@ -53,8 +61,8 @@ public enum RecordingRecovery {
     ) async throws -> FinishedRecording {
         guard let claim = InProgressClaim.claim(recording.url) else { throw RecordingError.notRecoverable }
         defer { claim.release() }
-        guard await playableDuration(of: recording.url) != nil else { throw RecordingError.notRecoverable }
-        let limit = RecordingFiles.finishingLimit(bytes: RecordingFiles.size(of: recording.url))
+        guard let length = await playableDuration(of: recording.url) else { throw RecordingError.notRecoverable }
+        let limit = RecordingFiles.finishingLimit(bytes: RecordingFiles.size(of: recording.url), secondsToMix: length)
         let url = try await RecordingFiles.publish(recording.url, into: library, by: .now + limit, remux: remux)
         let asset = AVURLAsset(url: url)
         let duration = try await asset.load(.duration).seconds

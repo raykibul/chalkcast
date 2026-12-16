@@ -61,8 +61,12 @@ enum RecordingFiles {
     }
 
     /// How long finishing a movie of this size may take: 30 s plus time to copy it at 10 MB/s, slower than any disk that
-    /// can be recorded to. About four minutes for an hour in standard quality.
-    static func finishingLimit(bytes: Int64) -> Duration { .seconds(30 + Double(bytes) / 10_000_000) }
+    /// can be recorded to. About four minutes for an hour in standard quality. Mixing two sound tracks depends on their
+    /// length instead, which says little about the size of the file: a lesson on a whiteboard is small. It took up to
+    /// half a minute per hour on a busy Mac; four times that is allowed.
+    static func finishingLimit(bytes: Int64, secondsToMix: TimeInterval) -> Duration {
+        .seconds(30 + Double(bytes) / 10_000_000 + secondsToMix / 30)
+    }
 
     /// Moves `file` into `folder` as "baseName.ext", or "baseName 2.ext" and so on when taken.
     static func move(_ file: URL, into folder: URL, baseName: String) throws -> URL {
@@ -122,19 +126,63 @@ enum RecordingFiles {
         return try move(movie, into: library, baseName: baseName)
     }
 
-    /// Deletes what interrupted conversions of this very movie left behind.
+    /// Deletes what interrupted conversions of this very movie left behind. The caller holds the claim on the movie.
     static func removeConversionLeftovers(of movie: URL) {
-        let prefix = movie.deletingPathExtension().lastPathComponent + "."
-        let length = prefix.count + conversionTagLength + remuxSuffix.count
-        let folder = movie.deletingLastPathComponent()
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        where name.hasPrefix(prefix) && name.hasSuffix(remuxSuffix) && name.count == length {
-            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        let baseName = movie.deletingPathExtension().lastPathComponent
+        for leftover in conversions(in: movie.deletingLastPathComponent()) where leftover.baseName == baseName {
+            try? FileManager.default.removeItem(at: leftover.file)
+        }
+    }
+
+    /// Deletes every unfinished conversion whose movie nobody is working on. They are never the only copy: the movie is
+    /// deleted only after its conversion was moved to the library. Movies are not touched. Returns how many were deleted.
+    static func removeAbandonedConversions(in library: URL) -> Int {
+        let folder = inProgressFolder(in: library)
+        var count = 0
+        for leftover in conversions(in: folder) {
+            guard let claim = InProgressClaim.claim(folder.appending(path: leftover.baseName + ".mov")) else {
+                continue
+            }
+            defer { claim.release() }
+            if (try? FileManager.default.removeItem(at: leftover.file)) != nil { count += 1 }
+        }
+        return count
+    }
+
+    /// Files named as `publish` names its conversions, with the name of the movie they were made from.
+    private static func conversions(in folder: URL) -> [(file: URL, baseName: String)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name in
+            guard name.hasSuffix(remuxSuffix) else { return nil }
+            let parts = name.dropLast(remuxSuffix.count)
+            let tag = parts.suffix(conversionTagLength)
+            let baseName = parts.dropLast(conversionTagLength + 1)
+            guard !baseName.isEmpty, tag.allSatisfy(\.isHexDigit), parts.dropLast(conversionTagLength).last == "."
+            else {
+                return nil
+            }
+            return (folder.appending(path: name), String(baseName))
         }
     }
 }
 
 typealias Remuxer = @Sendable (_ movie: URL, _ output: URL) async throws -> Void
+
+/// What a finished recording goes through: an `.mp4` that other apps play with all of its sound.
+@Sendable func convertForSharing(_ movie: URL, to output: URL) async throws {
+    if try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio).count > 1 {
+        do {
+            try await SoundMixer.mix(movie, to: output)
+            try await verify(output, against: movie, audioTracks: 1)
+            return
+        } catch {
+            try Task.checkCancellation()
+            log.error("Mixing failed, keeping the tracks apart: \(error.localizedDescription, privacy: .private)")
+            try? FileManager.default.removeItem(at: output)
+        }
+    }
+    try await passthroughRemux(movie, to: output)
+}
 
 /// Rewraps a movie as `.mp4` without encoding it again, and checks that nothing got lost on the way.
 @Sendable func passthroughRemux(_ movie: URL, to output: URL) async throws {
@@ -145,9 +193,17 @@ typealias Remuxer = @Sendable (_ movie: URL, _ output: URL) async throws -> Void
     // `shouldOptimizeForNetworkUse` stays off: it writes everything twice, which takes several times as long.
     try await export.export(to: output, as: .mp4)
 
-    let result = AVURLAsset(url: output)
-    let (before, after) = try await (asset.load(.duration, .tracks), result.load(.duration, .tracks))
-    guard before.1.count == after.1.count, abs(before.0.seconds - after.0.seconds) < 0.5 else {
-        throw CocoaError(.fileWriteUnknown)
-    }
+    try await verify(output, against: movie)
+}
+
+/// Throws unless `output` is as long as `movie` and has its tracks, or the given number of audio tracks.
+private func verify(_ output: URL, against movie: URL, audioTracks: Int? = nil) async throws {
+    let (before, after) = try await (
+        AVURLAsset(url: movie).load(.duration, .tracks), AVURLAsset(url: output).load(.duration, .tracks)
+    )
+    func count(_ tracks: [AVAssetTrack], _ type: AVMediaType) -> Int { tracks.filter { $0.mediaType == type }.count }
+    guard count(before.1, .video) == count(after.1, .video),
+        count(after.1, .audio) == audioTracks ?? count(before.1, .audio),
+        abs(before.0.seconds - after.0.seconds) < 0.5
+    else { throw CocoaError(.fileWriteUnknown) }
 }

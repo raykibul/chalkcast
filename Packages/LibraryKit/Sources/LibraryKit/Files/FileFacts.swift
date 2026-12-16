@@ -13,6 +13,11 @@ struct FileFacts: Equatable, Sendable {
 
     var url: URL { URL(filePath: path, directoryHint: .notDirectory) }
 
+    /// Whether this is the same file with the same content, perhaps under another name.
+    func isUnchanged(since earlier: FileFacts) -> Bool {
+        identity == earlier.identity && size == earlier.size && modified == earlier.modified
+    }
+
     /// Returns `nil` if there is no regular file at `url`.
     static func read(_ url: URL) -> FileFacts? {
         var url = url
