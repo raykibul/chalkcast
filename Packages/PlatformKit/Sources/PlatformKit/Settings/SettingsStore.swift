@@ -5,7 +5,7 @@ import Observation
 ///
 /// Each property is observed separately, so a view or `withObservationTracking` reacts only to what it reads.
 /// Missing or unreadable stored values read as the default, and out-of-range values are moved into range, also when
-/// assigned. Create one for the whole app: a second store does not see the changes of the first.
+/// assigned. A value that cannot be stored, such as `CGRect.null`, is ignored. Create one for the whole app: a second store does not see the changes of the first.
 ///
 /// Settings that belong to another module's enum are raw strings; read them with `value(_:default:)`.
 /// Shortcuts live in `HotkeyManager` and launch at login in `LaunchAtLogin`.
@@ -275,9 +275,16 @@ public final class SettingsStore {
     ) {
         let value = key.sanitize(newValue)
         guard value != read(key, property) else { return }
+        let encoded: Any?
+        do {
+            encoded = try key.encode(value)
+        } catch {
+            log.error("Ignored a value that cannot be stored for setting \(key.name, privacy: .public)")
+            return
+        }
         withMutation(keyPath: property) {
             cache[key.name] = value
-            if let encoded = key.encode(value) {
+            if let encoded {
                 defaults.set(encoded, forKey: key.name)
             } else {
                 defaults.removeObject(forKey: key.name)

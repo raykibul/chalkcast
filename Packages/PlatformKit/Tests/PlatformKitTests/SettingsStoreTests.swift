@@ -167,6 +167,20 @@ struct SettingsStoreTests {
         #expect(store.timeLimitMinutes == 1)
     }
 
+    @Test func nonFiniteValuesLeaveTheSettingUnchanged() {
+        let store = SettingsStore(defaults: defaults)
+        let region = SavedRegion(rect: CGRect(x: 1, y: 2, width: 300, height: 200))
+        let choice = BackgroundChoice.color(SettingsColor(red: 0, green: 0, blue: 1))
+        store.lastRegion = region
+        store.backgroundReplacement = choice
+        store.lastRegion = SavedRegion(rect: .null)
+        store.backgroundReplacement = .color(SettingsColor(red: .nan, green: 0, blue: 0))
+        for reader in [store, SettingsStore(defaults: defaults)] {
+            #expect(reader.lastRegion == region)
+            #expect(reader.backgroundReplacement == choice)
+        }
+    }
+
     @Test func storedValuesOutOfRangeAreRepairedOnReading() throws {
         defaults.set(99, forKey: "widthIndex")
         defaults.set(-4.0, forKey: "laserDuration")

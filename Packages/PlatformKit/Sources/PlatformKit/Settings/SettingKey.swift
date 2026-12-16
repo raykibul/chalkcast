@@ -5,8 +5,8 @@ struct SettingKey<Value: Equatable & Sendable>: Sendable {
     let name: String
     let defaultValue: Value
     let decode: @Sendable (Any) -> Value?
-    /// Nil removes the stored value.
-    let encode: @Sendable (Value) -> Any?
+    /// Nil removes the stored value. Throws for a value that cannot be stored, such as an infinite coordinate.
+    let encode: @Sendable (Value) throws -> Any?
     /// Brings a value into its allowed range, on reading as well as on writing.
     let sanitize: @Sendable (Value) -> Value
 }
@@ -50,7 +50,7 @@ extension SettingKey {
             name: name,
             defaultValue: defaultValue,
             decode: { ($0 as? Data).flatMap { try? JSONDecoder().decode(Value.self, from: $0) } },
-            encode: { try? JSONEncoder().encode($0) },
+            encode: { try JSONEncoder().encode($0) },
             sanitize: sanitize
         )
     }
