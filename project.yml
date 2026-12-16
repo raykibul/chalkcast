@@ -17,14 +17,24 @@ settings:
 packages:
   AppShell:
     path: Packages/AppShell
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.0
 targets:
   Chalkcast:
     type: application
     platform: macOS
     sources:
       - App
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     dependencies:
       - package: AppShell
+      - package: Sparkle
+    postBuildScripts:
+      - name: Sign Sparkle's helpers
+        script: '"$SRCROOT/scripts/sign-sparkle.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: App/Info.plist
       properties:
@@ -36,6 +46,11 @@ targets:
         NSCameraUseContinuityCameraDeviceType: true
         NSCameraUsageDescription: Chalkcast shows you in the camera bubble while you record a lesson.
         NSMicrophoneUsageDescription: Chalkcast records your voice as part of your lesson.
+        # Both empty: no updates. See docs/releasing.md before filling them in.
+        SUFeedURL: ""
+        SUPublicEDKey: ""
+        # Otherwise Sparkle asks with a window of its own. Settings has the switch.
+        SUEnableAutomaticChecks: true
     entitlements:
       path: App/Chalkcast.entitlements
       properties:
@@ -44,6 +59,13 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.raykibul.chalkcast
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        Release:
+          ARCHS: arm64 x86_64
+          ONLY_ACTIVE_ARCH: NO
+          # Adds get-task-allow, which notarization refuses.
+          CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
 schemes:
   Chalkcast:
     build:

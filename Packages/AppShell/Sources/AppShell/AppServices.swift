@@ -35,13 +35,18 @@ final class AppServices {
     private(set) lazy var recording = RecordingCoordinator(services: self)
     private(set) lazy var camera = CameraCoordinator(services: self)
     private(set) lazy var library = LibraryCoordinator(services: self)
+    private(set) lazy var updates = UpdateCoordinator(
+        services: self,
+        isSandboxed: configuration.sandboxFolder != nil,
+        makeUpdater: ChalkcastApp.makeUpdater
+    )
     private(set) lazy var controlBar = ControlBarController(services: self)
 
     private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
     private(set) lazy var quitController = QuitController { [unowned self] in await prepareToQuit() }
 
     var features: [any FeatureCoordinator] {
-        [annotation, recording, camera, library, controlBar] + (selfTestRunner.map { [$0] } ?? [])
+        [annotation, recording, camera, library, updates, controlBar] + (selfTestRunner.map { [$0] } ?? [])
     }
 
     /// Tests pass a sandboxed configuration and a fake provider, and keep the instance alive while they use it.
