@@ -93,9 +93,20 @@ final class CameraBubbleView: NSView        // CAMetalLayer, shape mask; isVisib
 
 ```swift
 @Model final class RecordingItem
-@MainActor final class LibraryStore { init(folder: URL, storeURL: URL?, thumbnailFolder: URL) /* nil storeURL = in memory */; add, rename, delete (to Trash), rescan, search, sort }
-enum ThumbnailGenerator; enum Trimmer; enum Exporter   // Trimmer is passthrough when possible; Exporter presets: original, 1080p, 720p
+@MainActor @Observable final class LibraryStore {
+    init(folder: URL, storeURL: URL?, thumbnailFolder: URL) throws   // nil storeURL = in memory
+    var recordings: [RecordingItem] { get }; func items(matching: String, sortedBy: LibrarySort) -> [RecordingItem]
+    func add(_: URL, date: Date?) async throws -> RecordingItem      // file stays where it is; title comes from its name
+    func rename(_: RecordingItem, to: String) throws; func delete(_: RecordingItem) throws   // delete = Trash
+    func trim(_: RecordingItem, keeping: CMTimeRange, method: TrimMethod, progress:) async throws -> TrimResult   // in place
+    func thumbnail(for: RecordingItem) async throws -> URL
+    func rescan() async throws -> RescanSummary; func changeFolder(to: URL) async throws -> RescanSummary
+}
+enum ThumbnailGenerator
+enum Trimmer                                // plan(for:keeping:method:) tells the real range; .passthrough starts on a keyframe, .reencode is exact
+enum Exporter; enum ExportPreset: String, CaseIterable { case original, hd1080 = "1080p", hd720 = "720p" }
 enum RecordingFileName                      // "YYYY-MM-DD HH.mm – <title>.mp4"
+enum LibraryError: LocalizedError
 ```
 
 ## AppShell
