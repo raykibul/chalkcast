@@ -8,7 +8,9 @@ let package = Package(
     dependencies: [],
     targets: [
         .target(name: "CaptureKit", dependencies: []),
-        .testTarget(name: "CaptureKitTests", dependencies: ["CaptureKit"]),
+        // Records synthetic input in a process of its own: for the crash test and for soak runs.
+        .executableTarget(name: "CaptureKitProbe", dependencies: ["CaptureKit"]),
+        .testTarget(name: "CaptureKitTests", dependencies: ["CaptureKit", "CaptureKitProbe"]),
     ],
     swiftLanguageModes: [.v6]
 )
