@@ -34,7 +34,8 @@ import Testing
 
     @Test(arguments: [
         ["--sandbox"], ["--sandbox", "--real-screen"], ["--sandbox=/tmp/x"], ["--sandbx", "/tmp/x"], ["--real-screen"],
-        ["--sandbox", "relative"],
+        ["--sandbox", "relative"], ["--self-test", "/tmp/x"], ["--sandbox", "/tmp/x", "--self-test"],
+        ["--sandbox", "/tmp/x", "--self-test", "relative"],
     ])
     func mistypedOptionsAreRefused(arguments: [String]) {
         #expect(throws: LaunchConfiguration.InvalidArguments.self) {

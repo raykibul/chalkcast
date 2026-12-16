@@ -11,10 +11,14 @@ protocol FeatureCoordinator: AnyObject {
     func prepareToQuit() async -> Bool
     /// Called when the app quits. Must not block.
     func stop()
+    /// With `--self-test`: uses the feature in the running app and reports what it finds. Features run one after another,
+    /// after all have started. Close every window you open.
+    func selfTest(_ test: SelfTest) async throws
 }
 
 extension FeatureCoordinator {
     func prepareToQuit() async -> Bool { true }
+    func selfTest(_ test: SelfTest) async throws {}
 }
 
 /// Everything shared between features, created once at launch. Coordinators reach each other only through here.
@@ -33,7 +37,12 @@ final class AppServices {
     private(set) lazy var library = LibraryCoordinator(services: self)
     private(set) lazy var controlBar = ControlBarController(services: self)
 
-    private var features: [any FeatureCoordinator] { [annotation, recording, camera, library, controlBar] }
+    private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
+    private(set) lazy var quitController = QuitController { [unowned self] in await prepareToQuit() }
+
+    var features: [any FeatureCoordinator] {
+        [annotation, recording, camera, library, controlBar] + (selfTestRunner.map { [$0] } ?? [])
+    }
 
     /// Tests pass a sandboxed configuration and a fake provider, and keep the instance alive while they use it.
     init(
@@ -49,6 +58,9 @@ final class AppServices {
     func start() {
         for feature in features { feature.start() }
     }
+
+    /// Always quit with this, never with `NSApp.terminate`; see `QuitController`.
+    func quit() { quitController.quit() }
 
     /// Asks every feature in turn; the first refusal ends it.
     func prepareToQuit() async -> Bool {
