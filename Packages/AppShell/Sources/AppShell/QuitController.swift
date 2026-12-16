@@ -19,7 +19,8 @@ final class QuitController {
         self.terminate = terminate
     }
 
-    /// Safe from anywhere and any number of times.
+    /// Safe from a `Task` or `DispatchQueue.main`, and any number of times. The exception is a dialog that such code
+    /// opened with `runModal()`: it blocks the main queue, so the app quits only after the dialog was answered.
     func quit() {
         guard phase == .running else { return }
         phase = .requested

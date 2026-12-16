@@ -113,13 +113,14 @@ enum LibraryError: LocalizedError
 
 Shared pieces that every feature in `AppShell` uses:
 
-- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`.
+- Quit only with `AppServices.quit()`, never with `NSApp.terminate`, which can hang or cut off saving. Finish work in `FeatureCoordinator.prepareToQuit()`; a question may be asked there, since `uncoverWindows()` was called before.
+- Never call `runModal()` from a `Task` or `DispatchQueue.main`: it blocks the main queue, so `quit()` cannot finish until the dialog is answered. Use `beginSheetModal(for:)` or `begin`, or, if it has to be modal, start it with `RunLoop.main.perform`.
 - `NSWindow.Level.drawingOverlay < .whiteboard < .cameraBubble < .controlBar < .controlBarPopup`.
 - In the control bar use `ControlBarButton`, and `.controlBarPopup(isPresented:exclusions:content:)` instead of menus and popovers, which take the keyboard from the canvas and appear in recordings. Each feature's controls view should return its buttons without a container, or nothing.
-- In draw mode the overlay catches every click, so call `AnnotationCoordinator.setMode(.pointer)` before showing a dialog or an ordinary window.
+- Call `AnnotationCoordinator.uncoverWindows()` before showing a dialog or an ordinary window. It ends draw mode, in which the overlay catches every click, and hides a full-screen whiteboard, which would cover the window. Drawings and pages are kept.
 - `observeChanges(of:_:then:)` runs code again whenever observed state changes.
 - Windows that viewers should not see: `CaptureExclusions.add(_:)`, or `.excludedFromCapture(by:)` in SwiftUI. While recording, a new window stays invisible for the few frames it takes to hide it from the video.
 - `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
 - `OnboardingController.ask(for:)` is the one way to ask macOS for a permission; call it only when a button was pressed. `quitAndReopen()` saves a running recording and keeps the launch options.
 - In a sandbox nothing is granted until `PermissionsManager.request(_:)` is called, which then grants without asking macOS. Only with `--real-screen` is the status of screen recording the real one.
-- `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true.
+- `open -n <app> --args --sandbox <folder> --self-test <output folder>` makes the app test itself and quit. Each feature implements `FeatureCoordinator.selfTest(_:)` with `check`, `snapshot` and `save`. `report.json` lists every check; it is complete when `isComplete` is true. Each feature has 120 s; after that the app ends itself.

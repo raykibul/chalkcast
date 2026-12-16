@@ -16,6 +16,8 @@ public struct ChalkcastApp: App {
             SettingsView(services: delegate.services)
         }
         .commands {
+            // The standard item opens the window below the drawing overlay.
+            CommandGroup(replacing: .appSettings) { SettingsButton(services: delegate.services) }
             // The standard item calls `NSApp.terminate` directly.
             CommandGroup(replacing: .appTermination) { QuitButton(services: delegate.services) }
         }

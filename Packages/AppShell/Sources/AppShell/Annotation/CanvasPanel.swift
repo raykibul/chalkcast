@@ -8,6 +8,8 @@ final class CanvasPanel: NSPanel {
     var acceptsKey = true
     /// Called before a click on the window is handled.
     var onMouseDown: (() -> Void)?
+    /// Asked first about ⌘Z (false) and ⇧⌘Z (true), except while typing. Returns whether it did something.
+    var onUndo: ((_ isRedo: Bool) -> Bool)?
 
     /// Covers a whole display, including the menu bar.
     init(covering frame: CGRect, level: NSWindow.Level) {
@@ -56,10 +58,16 @@ final class CanvasPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    /// A menu bar app has no File menu that would provide ⌘W.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        if styleMask.contains(.closable), modifiers == .command, event.charactersIgnoringModifiers == "w" {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if key == "z", [.command, [.command, .shift]].contains(modifiers), !(firstResponder is NSText),
+            onUndo?(modifiers.contains(.shift)) == true
+        {
+            return true
+        }
+        // A menu bar app has no File menu that would provide it.
+        if styleMask.contains(.closable), modifiers == .command, key == "w" {
             performClose(nil)
             return true
         }

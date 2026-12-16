@@ -164,8 +164,48 @@ extension AnnotationCoordinator {
         undo()
         test.check("clearing can be undone", controller.document.canvas == drawings)
 
+        setMode(.draw)
+        NSApp.hide(nil)
+        await test.check("hiding the app ends draw mode") { NSApp.isHidden && mode == .pointer }
+        await test.check("and takes the overlay away") { !panel.isVisible }
+        services.hotkeys.trigger(.toggleDraw)
+        await test.check("the next shortcut draws again") { mode == .draw && !NSApp.isHidden && panel.isVisible }
+        await test.check("with the keyboard") { keyOverlay != nil }
+
+        testClearingAnotherDisplay(test)
+        setMode(.idle)
         services.state.setAnnotationMode(.pointer)
         await test.check("the windows follow the app state") { panel.isVisible }
+    }
+
+    private func testClearingAnotherDisplay(_ test: SelfTest) {
+        let connected = Display.connected
+        let other = Display(id: "other", frame: CGRect(x: 40, y: 40, width: 400, height: 300))
+        displaysChanged(to: connected + [other])
+        defer { displaysChanged(to: connected) }
+        guard let (panel, controller) = keyOverlay, let drawn = surfaces["other"]?.controller else { return }
+        controller.clear()
+        drawn.document.perform(
+            AddFigures([
+                Figure(
+                    kind: .line,
+                    style: .init(color: .red, width: 4),
+                    points: [.zero].map { StrokePoint(location: $0) }
+                )
+            ])
+        )
+        let drawing = drawn.document.canvas
+        clear()
+        test.check("clear reaches a display that was not drawn on last", drawn.document.canvas.figures.isEmpty)
+        test.key("z", modifiers: .command, in: panel)
+        test.check("⌘Z brings that display back", drawn.document.canvas == drawing)
+        test.check("and leaves the one with the keyboard alone", controller.document.canvas.figures.isEmpty)
+        test.key("z", modifiers: [.command, .shift], in: panel)
+        test.check("⇧⌘Z clears it again", drawn.document.canvas.figures.isEmpty)
+        test.key("z", modifiers: .command, in: panel)
+        drawn.clear()
+        test.key("z", modifiers: .command, in: panel)
+        test.check("after another change ⌘Z is for one display", !controller.document.canvas.figures.isEmpty)
     }
 
     // MARK: Displays
@@ -222,7 +262,11 @@ extension AnnotationCoordinator {
         setMode(.pointer)
         await test.drag([CGPoint(x: 100, y: 100), CGPoint(x: 300, y: 300)], in: panel)
         test.check("pointer mode does not draw on the board", board.currentPage.canvas.figures.count == 1)
-        setMode(.draw)
+        uncoverWindows()
+        test.check("a full-screen board makes room for windows", !whiteboard.isVisible && !panel.isVisible)
+        test.check("the overlay does too", mode == .pointer)
+        toggleWhiteboard()
+        test.check("the board comes back as it was", mode == .draw && board.currentPage.canvas.figures.count == 1)
 
         setWhiteboardWindowed(true)
         test.check("the board moves to a window", whiteboard.panel?.styleMask.contains(.titled) == true)
