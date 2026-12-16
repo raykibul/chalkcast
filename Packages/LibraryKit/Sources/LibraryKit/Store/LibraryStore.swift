@@ -39,6 +39,7 @@ public final class LibraryStore {
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let thumbnailFolder: URL
     @ObservationIgnored private let moveToTrash: (URL) throws -> Void
+    @ObservationIgnored private let saveContext: (ModelContext) throws -> Void
     /// Counts changes, so that a scan can tell that its picture of the library is out of date.
     @ObservationIgnored private var generation = 0
 
@@ -52,11 +53,34 @@ public final class LibraryStore {
         }
     }
 
-    /// As above, with a replacement for the Trash, so that test runs don't fill the real one.
-    public init(folder: URL, storeURL: URL?, thumbnailFolder: URL, moveToTrash: @escaping (URL) throws -> Void) throws {
+    /// As above, with a replacement for the Trash, so that test runs of the app don't fill the real one.
+    public convenience init(
+        folder: URL,
+        storeURL: URL?,
+        thumbnailFolder: URL,
+        moveToTrash: @escaping (URL) throws -> Void
+    ) throws {
+        try self.init(
+            folder: folder,
+            storeURL: storeURL,
+            thumbnailFolder: thumbnailFolder,
+            saveContext: { try $0.save() },
+            moveToTrash: moveToTrash
+        )
+    }
+
+    /// `saveContext` is replaceable so that tests can make a save fail.
+    init(
+        folder: URL,
+        storeURL: URL?,
+        thumbnailFolder: URL,
+        saveContext: @escaping (ModelContext) throws -> Void,
+        moveToTrash: @escaping (URL) throws -> Void
+    ) throws {
         self.folder = folder
         self.thumbnailFolder = thumbnailFolder
         self.moveToTrash = moveToTrash
+        self.saveContext = saveContext
         let schema = Schema([RecordingItem.self])
         let configuration: ModelConfiguration
         if let storeURL {
@@ -96,8 +120,10 @@ public final class LibraryStore {
         }
     }
 
-    /// A picture for the list, made on first use.
+    /// A picture for the list, made on first use. Throws `LibraryError.fileMissing` for a missing recording.
     public func thumbnail(for item: RecordingItem) async throws -> URL {
+        // Another recording's file may have taken the name.
+        guard !item.isMissing else { throw LibraryError.fileMissing }
         let url = try await ThumbnailGenerator.thumbnail(for: item.url, in: thumbnailFolder)
         let path = url.path(percentEncoded: false)
         if contains(item), item.thumbnailPath != path {
@@ -108,6 +134,10 @@ public final class LibraryStore {
     }
 
     // MARK: - Changing
+
+    // Rename, delete and trim first make sure that the file is still this recording's. If names or contents changed in
+    // Finder since the last scan they throw `LibraryError.fileMissing` or `.fileChanged` and touch nothing; `rescan()`
+    // then brings the list up to date.
 
     /// Adds a finished recording, leaving the file where it is. Adding a file twice returns the existing item.
     ///
@@ -122,6 +152,17 @@ public final class LibraryStore {
         guard let movie = try await LibraryScan.load(facts) else { throw LibraryError.notAMovie }
         // A rescan may have found the file in the meantime.
         if let existing = item(for: facts) { return existing }
+        // Renamed in Finder and not rescanned since.
+        if let moved = recordings.first(where: {
+            $0.fileIdentity == facts.identity && $0.fingerprint == movie.fingerprint
+        }
+        ), !FileFacts.exists(at: moved.url) {
+            releasePath(facts.path, except: moved)
+            point(moved, to: facts)
+            try commit()
+            return moved
+        }
+        releasePath(facts.path, except: nil)
         let item = insert(movie, date: date)
         try commit()
         return item
@@ -144,6 +185,7 @@ public final class LibraryStore {
         guard newURL.lastPathComponent != oldURL.lastPathComponent else { return }
         try FileManager.default.moveItem(at: oldURL, to: newURL)
         item.filePath = FileFacts.read(newURL)?.path ?? newURL.path(percentEncoded: false)
+        releasePath(item.filePath, except: item)
         item.title = RecordingFileName.title(of: newURL.lastPathComponent)
         do {
             try commit()
@@ -153,9 +195,13 @@ public final class LibraryStore {
         }
     }
 
-    /// Moves the file to the Trash and removes the recording from the list. For a missing file, only the latter.
+    /// Moves the file to the Trash and removes the recording from the list.
+    ///
+    /// A recording that is marked `isMissing`, or whose file is gone, is only removed from the list, even if another
+    /// file has its name now.
     public func delete(_ item: RecordingItem) throws {
-        if FileFacts.exists(at: item.url) { try moveToTrash(item.url) }
+        guard contains(item) else { throw LibraryError.fileMissing }
+        if !item.isMissing, FileFacts.exists(at: item.url) { try moveToTrash(try currentFile(of: item).url) }
         if let thumbnail = item.thumbnailPath { try? FileManager.default.removeItem(atPath: thumbnail) }
         context.delete(item)
         try commit()
@@ -163,7 +209,8 @@ public final class LibraryStore {
 
     /// Trims the recording and replaces its file, once the new one is complete and checked.
     ///
-    /// The cut-off parts are gone for good. If anything fails or the task is cancelled, the recording stays as it was.
+    /// The cut-off parts are gone for good. If this throws, the recording is as it was. Once the file is replaced it no
+    /// longer throws: should saving the new length to the database fail then, a later save or rescan catches up.
     /// See `Trimmer` for where a passthrough trim can start. To keep the original, use `Trimmer.trim` with a new file
     /// and `add(_:date:)`.
     @discardableResult
@@ -193,13 +240,19 @@ public final class LibraryStore {
 
         let url = item.url
         try ScratchFolder.place(trimmed.url, at: url)
+        // From here on nothing may throw: a caller who retries would cut the recording a second time.
         if let thumbnail = item.thumbnailPath { try? FileManager.default.removeItem(atPath: thumbnail) }
         item.thumbnailPath = nil
-        update(
-            item,
-            with: LibraryScan.Movie(file: try facts(of: url), fingerprint: movie.fingerprint, info: movie.info)
-        )
-        try commit()
+        if let file = FileFacts.read(url) {
+            update(item, with: LibraryScan.Movie(file: file, fingerprint: movie.fingerprint, info: movie.info))
+        }
+        generation += 1
+        do {
+            // Without the usual rollback, so that the list is right and the next save includes the change.
+            try saveContext(context)
+        } catch {
+            log.error("Saving after a trim failed: \(String(describing: type(of: error)))")
+        }
         return TrimResult(url: url, plan: trimmed.plan, duration: trimmed.duration)
     }
 
@@ -297,9 +350,24 @@ public final class LibraryStore {
         recordings.contains { $0 === item }
     }
 
+    /// The recording's file, after making sure that it is the one the record describes.
+    ///
+    /// The file number alone is not enough, as some disks use numbers again, and it may differ after a restore. The
+    /// content decides unless nothing changed at all.
     private func currentFile(of item: RecordingItem) throws -> FileFacts {
-        guard contains(item) else { throw LibraryError.fileMissing }
-        return try facts(of: item.url)
+        guard contains(item), !item.isMissing else { throw LibraryError.fileMissing }
+        let file = try facts(of: item.url)
+        let sameFile = file.identity == item.fileIdentity
+        if sameFile, file.size == item.fileSize, file.modified == item.fileModified { return file }
+        if file.size == item.fileSize, (try? FileFacts.fingerprint(of: file.url)) == item.fingerprint { return file }
+        throw sameFile ? LibraryError.fileChanged : LibraryError.fileMissing
+    }
+
+    /// Marks recordings as missing whose file turns out to be gone because another one now has its path.
+    private func releasePath(_ path: String, except owner: RecordingItem?) {
+        for item in recordings where item !== owner && !item.isMissing && item.filePath == path {
+            item.isMissing = true
+        }
     }
 
     private func facts(of url: URL) throws -> FileFacts {
@@ -315,7 +383,7 @@ public final class LibraryStore {
 
     private func save() throws {
         do {
-            try context.save()
+            try saveContext(context)
         } catch {
             context.rollback()
             throw error

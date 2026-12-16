@@ -6,6 +6,8 @@ struct MovieInfo: Sendable {
     /// Picture size as shown, after rotation.
     var displaySize: CGSize
     var audioTrackCount: Int
+    /// When the video starts. Later than zero in some movies from other apps, whose sound starts first.
+    var firstPicture: CMTime
 
     static func load(_ url: URL) async throws -> MovieInfo {
         try await load(AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true]))
@@ -18,12 +20,13 @@ struct MovieInfo: Sendable {
             guard playable, duration.isNumeric, duration > .zero,
                 let video = try await asset.loadTracks(withMediaType: .video).first
             else { throw LibraryError.notAMovie }
-            let (size, transform) = try await video.load(.naturalSize, .preferredTransform)
+            let (size, transform, segments) = try await video.load(.naturalSize, .preferredTransform, .segments)
             let shown = CGRect(origin: .zero, size: size).applying(transform)
             return MovieInfo(
                 duration: duration,
                 displaySize: shown.size,
-                audioTrackCount: try await asset.loadTracks(withMediaType: .audio).count
+                audioTrackCount: try await asset.loadTracks(withMediaType: .audio).count,
+                firstPicture: segments.first { !$0.isEmpty }?.timeMapping.target.start ?? .zero
             )
         } catch is CancellationError {
             throw CancellationError()
@@ -42,7 +45,7 @@ struct MovieInfo: Sendable {
             let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
             generator.maximumSize = CGSize(width: 64, height: 64)
             generator.requestedTimeToleranceAfter = .zero
-            _ = try await generator.image(at: .zero)
+            _ = try await generator.image(at: info.firstPicture)
             _ = try await generator.image(at: info.duration)
             return info
         } catch is CancellationError {

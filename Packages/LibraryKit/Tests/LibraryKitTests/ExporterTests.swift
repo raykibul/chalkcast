@@ -108,6 +108,32 @@ import Testing
         }
     }
 
+    /// Other apps write movies whose picture starts after the sound.
+    @Test(arguments: [0.033, 0.2], [[TestMovie.Tone(frequency: 440)], TestMovie.micAndSystem])
+    func acceptsAPictureThatStartsLate(delay: Double, tones: [TestMovie.Tone]) async throws {
+        let late = TestMovie(
+            frameCount: 60,
+            frameTimes: (0..<60).map { delay + Double($0) / 30 },
+            length: delay + 2,
+            tones: tones
+        )
+        let movie = try await late.write(to: folder("a.mp4"))
+        for preset in ExportPreset.allCases {
+            let output = folder("\(preset.rawValue).mp4")
+            try await Exporter.export(movie, preset: preset, to: output)
+            // Reading fills the time before the first picture with an extra frame.
+            let pictures = try await Inspect.frames(in: output).filter { $0.time > delay - 0.01 }
+            #expect(pictures.map(\.number) == Array(0..<60))
+            #expect(abs(try await Inspect.duration(of: output) - delay - 2) < 0.05)
+        }
+        for method in TrimMethod.allCases {
+            let range = CMTimeRange(start: .zero, end: CMTime(value: 1, timescale: 1))
+            let result = try await Trimmer.trim(movie, keeping: range, method: method, to: folder("\(method).mp4"))
+            #expect(try await Inspect.frames(in: result.url).first?.number == 0)
+            #expect(abs(result.duration - 1) < 0.05)
+        }
+    }
+
     @Test func reportsRisingProgress() async throws {
         let movie = try await TestMovie(tones: TestMovie.micAndSystem).write(to: folder("a.mp4"))
         for preset in ExportPreset.allCases {
