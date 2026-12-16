@@ -469,16 +469,26 @@ import Testing
             }
         }
         var replaced = false
-        for _ in 0..<300 where !replaced {
+        // What `exchange` says it could not put back; `trim` returns it to the library.
+        var stranded: URL?
+        for _ in 0..<300 where !replaced && stranded == nil {
             let new = scratch.file(extension: "mp4")
             try Data("trimmed".utf8).write(to: new)
-            replaced = (try? ScratchFolder.exchange(new, withExpected: expected, at: names[0])) != nil
+            do {
+                try ScratchFolder.exchange(new, withExpected: expected, at: names[0])
+                replaced = true
+            } catch ScratchFolder.ExchangeError.stranded {
+                stranded = new
+            } catch ScratchFolder.ExchangeError.notExpected {
+                continue
+            }
         }
         swapping.cancel()
         await swapping.value
-        let left = try names.map { try Data(contentsOf: $0) }
+        let left = try (names + [stranded].compactMap(\.self)).map { try Data(contentsOf: $0) }
         #expect(left.contains(wanted), "the other movie is never lost")
-        #expect(left.contains(replaced ? Data("trimmed".utf8) : try Data(contentsOf: source)))
+        let expectedContent = replaced ? Data("trimmed".utf8) : try Data(contentsOf: source)
+        #expect(left.contains(expectedContent), "stranded: \(stranded != nil)")
     }
 
     @Test func trimKeepsTagsPermissionsAndTheCreationDate() async throws {

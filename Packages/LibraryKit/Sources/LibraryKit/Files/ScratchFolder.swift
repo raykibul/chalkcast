@@ -54,6 +54,8 @@ struct ScratchFolder: Sendable {
             throw ExchangeError.notExpected
         }
         copyAttributes(of: current, to: file)
+        // Read now: after the swap, yet another file may be at either name.
+        guard let ours = FileFacts.read(file)?.identity else { throw CocoaError(.fileNoSuchFile) }
         try beforeSwap()
         guard swap(file, destination) else {
             if errno == ENOENT { throw ExchangeError.notExpected }
@@ -67,9 +69,8 @@ struct ScratchFolder: Sendable {
         if FileFacts.read(file)?.isUnchanged(since: expected) == true { return }
 
         // It was another file. Whatever else happens to the two names meanwhile, it must not be lost.
-        let ours = FileFacts.read(destination)
         if !swap(file, destination) { _ = renamex_np(file.systemPath, destination.systemPath, UInt32(RENAME_EXCL)) }
-        if let left = FileFacts.read(file), left.identity != ours?.identity { throw ExchangeError.stranded }
+        if let left = FileFacts.read(file), left.identity != ours { throw ExchangeError.stranded }
         throw ExchangeError.notExpected
     }
 
