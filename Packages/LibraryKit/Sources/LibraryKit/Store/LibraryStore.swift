@@ -52,8 +52,8 @@ public final class LibraryStore {
         }
     }
 
-    /// `moveToTrash` is replaceable so that tests don't fill the real Trash.
-    init(folder: URL, storeURL: URL?, thumbnailFolder: URL, moveToTrash: @escaping (URL) throws -> Void) throws {
+    /// As above, with a replacement for the Trash, so that test runs don't fill the real one.
+    public init(folder: URL, storeURL: URL?, thumbnailFolder: URL, moveToTrash: @escaping (URL) throws -> Void) throws {
         self.folder = folder
         self.thumbnailFolder = thumbnailFolder
         self.moveToTrash = moveToTrash

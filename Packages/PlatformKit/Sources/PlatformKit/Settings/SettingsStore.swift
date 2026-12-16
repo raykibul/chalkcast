@@ -244,6 +244,12 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.libraryFolder, \.libraryFolder) }
     }
 
+    /// Raw value of LibraryKit's `LibrarySort`.
+    public var librarySort: String {
+        get { read(SettingKeys.librarySort, \.librarySort) }
+        set { store(newValue, SettingKeys.librarySort, \.librarySort) }
+    }
+
     /// Whether the app has a Dock icon. The shell applies it with `NSApp.setActivationPolicy`.
     public var showsInDock: Bool {
         get { read(SettingKeys.showsInDock, \.showsInDock) }

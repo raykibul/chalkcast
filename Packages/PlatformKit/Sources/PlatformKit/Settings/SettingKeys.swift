@@ -82,6 +82,7 @@ enum SettingKeys {
         encode: { $0.path(percentEncoded: false) },
         sanitize: { $0.isFileURL ? $0 : SettingsStore.defaultLibraryFolder }
     )
+    static let librarySort = SettingKey<String>.plain("librarySort", "newestFirst")
     static let showsInDock = SettingKey<Bool>.plain("showsInDock", false)
     static let hasCompletedOnboarding = SettingKey<Bool>.plain("hasCompletedOnboarding", false)
 }
