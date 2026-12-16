@@ -3,13 +3,13 @@ import Testing
 
 @testable import PlatformKit
 
-/// Behaves like the package, including that changing one action's shortcut unregisters the old combination
-/// for every action.
+/// Behaves like the package: storing a shortcut registers it, even without a handler, and changing one action's
+/// shortcut unregisters the old combination for every action.
 @MainActor
 private final class FakeHotkeyBackend: HotkeyBackend {
     var stored = Dictionary(uniqueKeysWithValues: HotkeyAction.allCases.map { ($0, $0.defaultShortcut) })
     var handlers: [HotkeyAction: @MainActor () -> Void] = [:]
-    var registered: Set<KeyboardShortcuts.Shortcut> = []
+    var registered = Set(HotkeyAction.allCases.map(\.defaultShortcut))
 
     func shortcut(for action: HotkeyAction) -> KeyboardShortcuts.Shortcut? { stored[action] }
     func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for action: HotkeyAction) {
@@ -20,7 +20,10 @@ private final class FakeHotkeyBackend: HotkeyBackend {
     func setHandler(for action: HotkeyAction, _ handler: @escaping @MainActor () -> Void) {
         handlers[action] = handler
     }
-    func activate(_ actions: [HotkeyAction]) { registered.formUnion(actions.compactMap { stored[$0] }) }
+    func activateOnly(_ actions: Set<HotkeyAction>) {
+        registered.subtract(HotkeyAction.allCases.filter { !actions.contains($0) }.compactMap { stored[$0] })
+        registered.formUnion(actions.compactMap { stored[$0] })
+    }
 
     func press(_ shortcut: KeyboardShortcuts.Shortcut) {
         guard registered.contains(shortcut) else { return }
@@ -51,6 +54,15 @@ struct HotkeyManagerTests {
         manager.setHandler(for: .togglePause) { calls.append("pause") }
         backend.press(HotkeyAction.toggleDraw.defaultShortcut)
         #expect(calls == ["draw"])
+    }
+
+    @Test func onlyActionsWithAHandlerTakeTheirShortcut() {
+        let manager = HotkeyManager(backend: backend)
+        #expect(backend.registered.isEmpty)
+        manager.setHandler(for: .togglePause) {}
+        #expect(backend.registered == [HotkeyAction.togglePause.defaultShortcut])
+        manager.resetToDefaults()
+        #expect(backend.registered == [HotkeyAction.togglePause.defaultShortcut])
     }
 
     @Test func resolvingAConflictKeepsTheOtherActionWorking() {

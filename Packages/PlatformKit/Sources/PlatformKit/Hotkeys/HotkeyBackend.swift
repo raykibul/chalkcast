@@ -8,8 +8,8 @@ protocol HotkeyBackend {
     func setShortcut(_ shortcut: KeyboardShortcuts.Shortcut?, for action: HotkeyAction)
     /// Replaces any earlier handler.
     func setHandler(for action: HotkeyAction, _ handler: @escaping @MainActor () -> Void)
-    /// Makes sure the shortcuts of these actions are registered with the system. Safe to repeat.
-    func activate(_ actions: [HotkeyAction])
+    /// Registers the shortcuts of exactly these actions with the system and releases all others. Safe to repeat.
+    func activateOnly(_ actions: Set<HotkeyAction>)
 }
 
 struct SystemHotkeyBackend: HotkeyBackend {
@@ -27,7 +27,9 @@ struct SystemHotkeyBackend: HotkeyBackend {
         KeyboardShortcuts.onKeyDown(for: action.name) { MainActor.assumeIsolated { handler() } }
     }
 
-    func activate(_ actions: [HotkeyAction]) {
+    func activateOnly(_ actions: Set<HotkeyAction>) {
+        // Release first: an unused action may share its shortcut with a used one.
+        KeyboardShortcuts.disable(HotkeyAction.allCases.filter { !actions.contains($0) }.map(\.name))
         KeyboardShortcuts.enable(actions.map(\.name))
     }
 }

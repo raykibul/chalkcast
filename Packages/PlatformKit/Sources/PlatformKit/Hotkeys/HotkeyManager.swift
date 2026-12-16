@@ -3,7 +3,7 @@ import Observation
 
 /// Global shortcuts (spec section 8). Needs no Accessibility permission.
 ///
-/// Create one for the whole app. A shortcut takes effect once its action has a handler.
+/// Create one for the whole app. A shortcut is taken from other apps only once its action has a handler.
 @MainActor
 @Observable
 public final class HotkeyManager {
@@ -47,8 +47,8 @@ public final class HotkeyManager {
     /// Call after anything changed a stored shortcut.
     func reload() {
         // The package unregisters a key combination as soon as one action stops using it, even if another
-        // action still does, so register the ones in use again.
-        backend.activate(HotkeyAction.allCases.filter(handled.contains))
+        // action still does. It also registers every shortcut it stores, even without a handler.
+        backend.activateOnly(handled)
         var current: [HotkeyAction: KeyboardShortcuts.Shortcut] = [:]
         for action in HotkeyAction.allCases { current[action] = backend.shortcut(for: action) }
         if current != shortcuts { shortcuts = current }
