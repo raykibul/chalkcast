@@ -149,6 +149,7 @@ private struct FixItRow: View {
         switch problem {
         case .screenRecording: "rectangle.dashed.badge.record"
         case .microphoneAccess, .noMicrophone: "mic.slash.fill"
+        case .cameraAccess, .noCamera: "video.slash.fill"
         case .driveMissing: "externaldrive.badge.xmark"
         case .folderNotWritable: "folder.badge.questionmark"
         case .diskFull: "internaldrive"
@@ -161,6 +162,8 @@ private struct FixItRow: View {
         case .microphoneAccess(let canAsk):
             canAsk ? "Chalkcast needs the microphone" : "The microphone is not allowed"
         case .noMicrophone: "No microphone is connected"
+        case .cameraAccess(let canAsk): canAsk ? "Chalkcast needs the camera" : "The camera is not allowed"
+        case .noCamera: "No camera is connected"
         case .driveMissing: "The drive for your recordings is not connected"
         case .folderNotWritable: "Chalkcast can’t save to your recordings folder"
         case .diskFull: "There is not enough free space"
@@ -171,6 +174,7 @@ private struct FixItRow: View {
         switch problem {
         case .screenRecording: "Screen recording is allowed"
         case .microphoneAccess, .noMicrophone: "The microphone is ready"
+        case .cameraAccess, .noCamera: "The camera is ready"
         case .driveMissing, .folderNotWritable, .diskFull: "Your recordings can be saved"
         }
     }
@@ -183,6 +187,10 @@ private struct FixItRow: View {
         case .microphoneAccess(false):
             "To record your voice, switch Chalkcast on in System Settings, under Privacy & Security > Microphone."
         case .noMicrophone: "Connect one, or record the lesson without your voice."
+        case .cameraAccess(true): "You chose to record the camera picture. macOS asks for your permission next."
+        case .cameraAccess(false):
+            "To record the camera picture, switch Chalkcast on in System Settings, under Privacy & Security > Camera."
+        case .noCamera: "Connect one, or choose a screen or window to record."
         case .driveMissing: "Connect the drive, or save to another folder."
         case .folderNotWritable: "The folder may be locked or belong to someone else. Choose another one."
         case .diskFull(let free):
@@ -197,7 +205,9 @@ private struct FixItRow: View {
             Button("Quit and Reopen", action: actions.quitAndReopen)
         case .microphoneAccess(true): Button("Allow Microphone…") { actions.request(.microphone) }
         case .microphoneAccess(false): Button("Open System Settings") { actions.openSettings(.microphone) }
-        case .noMicrophone: EmptyView()
+        case .cameraAccess(true): Button("Allow Camera…") { actions.request(.camera) }
+        case .cameraAccess(false): Button("Open System Settings") { actions.openSettings(.camera) }
+        case .noMicrophone, .noCamera: EmptyView()
         case .driveMissing, .folderNotWritable, .diskFull:
             if let chooseFolder = actions.chooseFolder { Button("Choose Folder…", action: chooseFolder) }
         }

@@ -51,16 +51,23 @@ struct CameraSettingsPane: View {
 /// Uses the camera only while it can be seen.
 struct CameraPreview: View {
     let services: AppServices
+    /// As a camera recording shows it, instead of the bubble.
+    var isFullFrame = false
 
     private var camera: CameraCoordinator { services.camera }
 
     var body: some View {
         ZStack {
             backdrop
-            LivePicture(camera: camera, status: camera.status, shape: services.settings.shapeChoice)
-                .padding(12)
-                .accessibilityElement()
-                .accessibilityLabel("Camera preview")
+            LivePicture(
+                camera: camera,
+                status: camera.status,
+                shape: isFullFrame ? .roundedRect : services.settings.shapeChoice,
+                isFullFrame: isFullFrame
+            )
+            .padding(isFullFrame ? 0 : 12)
+            .accessibilityElement()
+            .accessibilityLabel("Camera preview")
             overlay
         }
         .clipShape(.rect(cornerRadius: 10))
@@ -135,8 +142,9 @@ private struct LivePicture: NSViewRepresentable {
     let camera: CameraCoordinator
     let status: CameraCoordinator.Status
     let shape: BubbleShape
+    let isFullFrame: Bool
 
-    func makeNSView(context: Context) -> LivePictureView { LivePictureView(camera: camera) }
+    func makeNSView(context: Context) -> LivePictureView { LivePictureView(camera: camera, isFullFrame: isFullFrame) }
     func updateNSView(_ view: LivePictureView, context: Context) {
         view.shape = shape
         view.statusChanged(to: status)
@@ -151,6 +159,8 @@ final class LivePictureView: NSView {
     let picture = CameraBubbleView(frame: .zero)
     private var observers: [any NSObjectProtocol] = []
     private(set) var isRunning = false
+    private let isFullFrame: Bool
+    private var fullFrameUser: CameraCoordinator.FullFrameUser?
 
     var shape: BubbleShape = .circle {
         didSet {
@@ -159,8 +169,9 @@ final class LivePictureView: NSView {
         }
     }
 
-    init(camera: CameraCoordinator) {
+    init(camera: CameraCoordinator, isFullFrame: Bool = false) {
         self.camera = camera
+        self.isFullFrame = isFullFrame
         super.init(frame: .zero)
         addSubview(picture)
     }
@@ -216,9 +227,11 @@ final class LivePictureView: NSView {
         isRunning = isVisible
         if isVisible {
             picture.connect(to: camera.pipeline)
-            camera.addPreview(self)
+            if isFullFrame { fullFrameUser = camera.beginFullFrame() } else { camera.addPreview(self) }
         } else {
             camera.removePreview(self)
+            if let fullFrameUser { camera.endFullFrame(fullFrameUser) }
+            fullFrameUser = nil
             picture.disconnect()
             picture.clear()
         }

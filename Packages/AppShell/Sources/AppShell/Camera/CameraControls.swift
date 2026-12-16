@@ -13,10 +13,13 @@ struct CameraControls: View {
         ControlBarButton(
             camera.isOn ? "Hide camera" : "Show camera",
             systemImage: icon,
-            hint: services.hotkeys.shortcutDescription(for: .toggleCamera),
-            isSelected: camera.isOn,
+            hint: camera.isFullFrame
+                ? "not while the camera fills the video"
+                : services.hotkeys.shortcutDescription(for: .toggleCamera),
+            isSelected: camera.isOn && !camera.isFullFrame,
             action: camera.toggle
         )
+        .disabled(camera.isFullFrame)
         .accessibilityValue(camera.statusDescription ?? "")
         ControlBarButton("Camera options", isSelected: showsOptions) {
             showsOptions.toggle()

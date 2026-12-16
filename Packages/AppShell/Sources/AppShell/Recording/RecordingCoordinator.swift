@@ -74,6 +74,9 @@ final class RecordingCoordinator: FeatureCoordinator {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     @ObservationIgnored private var windowUpdate: Task<Void, Never>?
     @ObservationIgnored private var needsWindowUpdate = false
+    /// What the capture was last told successfully.
+    @ObservationIgnored private var shownWindowIDs: Set<CGWindowID> = []
+    @ObservationIgnored private var hasOutdatedWindows = false
     /// From the moment the app wants to quit, unless another feature refuses.
     @ObservationIgnored private var isQuitting = false
     /// What is left to do if the app keeps running after all.
@@ -107,6 +110,8 @@ final class RecordingCoordinator: FeatureCoordinator {
         regionFrame = RegionFrame(orderFront: orderFront)
     }
 
+    private var camera: CameraCoordinator? { services.map(environment.camera) }
+
     var phase: RecordingPhase { state.recordingPhase }
     var isRecording: Bool { phase == .recording || phase == .paused }
 
@@ -119,6 +124,11 @@ final class RecordingCoordinator: FeatureCoordinator {
         services?.hotkeys.setHandler(for: .toggleRecording) { [weak self] in self?.toggle() }
         services?.hotkeys.setHandler(for: .togglePause) { [weak self] in self?.togglePause() }
         followRecordedWindows()
+        observeChanges(of: self) {
+            _ = $0.camera?.status
+        } then: {
+            $0.cameraChanged()
+        }
         tasks = [
             Task { [weak self, list = environment.microphones] in
                 self?.microphones = await Task.detached { list() }.value
@@ -136,7 +146,12 @@ final class RecordingCoordinator: FeatureCoordinator {
         ]
         // Another copy of the app may be writing to the same folder at this moment.
         if configuration.selfTestFolder == nil, !Self.isAnotherCopyRunning(configuration) {
-            tasks.append(Task { [weak self] in await self?.offerRecovery() })
+            tasks.append(
+                Task { [weak self, folder] in
+                    await RecordingRecovery.removeLeftovers(in: folder)
+                    await self?.offerRecovery()
+                }
+            )
         }
     }
 
@@ -240,8 +255,17 @@ final class RecordingCoordinator: FeatureCoordinator {
             return abandon { self.showStartError(error) }
         }
 
+        let source: any CaptureSource
+        if target.capture == .camera {
+            guard let camera else { return abandon() }
+            source = CameraCaptureSource(camera: camera, microphone: environment.makeMicrophone())
+        } else {
+            source = environment.makeSource()
+        }
         notices.displayUUID = target.display.uuid
         let folder = folder
+        shownWindowIDs = recordedWindows.windowIDs
+        hasOutdatedWindows = false
         let session = RecordingSession(
             configuration: RecordingConfiguration(
                 target: target.capture,
@@ -249,12 +273,13 @@ final class RecordingCoordinator: FeatureCoordinator {
                 codec: settings.value(\.videoCodec, default: VideoCodec.hevc),
                 capturesMicrophone: wantsMicrophone,
                 microphoneID: settings.microphoneID,
-                capturesSystemAudio: settings.recordsSystemAudio,
+                // Without the screen, the sound of the Mac is only a disturbance.
+                capturesSystemAudio: settings.recordsSystemAudio && target.capture != .camera,
                 showsCursor: settings.showsCursor,
-                visibleWindowIDs: Array(recordedWindows.windowIDs),
+                visibleWindowIDs: Array(shownWindowIDs),
                 outputFolder: folder
             ),
-            source: environment.makeSource()
+            source: source
         )
         let run = Run(session: session, target: target, folder: folder)
         self.run = run
@@ -313,11 +338,18 @@ final class RecordingCoordinator: FeatureCoordinator {
         let hasMicrophone = wantsMicrophone ? await Task.detached { !list().isEmpty }.value : true
         return await Preflight.problems(
             permissions: permissions,
+            picture: await neededPicture(),
             folder: folder,
             wantsMicrophone: wantsMicrophone,
             hasMicrophone: hasMicrophone,
             freeBytes: environment.freeBytes
         )
+    }
+
+    private func neededPicture() async -> Preflight.Picture {
+        guard targets.choice == .camera, let camera else { return .screen }
+        permissions.refresh()
+        return .camera(isAllowed: !camera.needsAccess, isConnected: await camera.hasCamera())
     }
 
     private func showStartError(_ error: any Error) {
@@ -437,6 +469,9 @@ final class RecordingCoordinator: FeatureCoordinator {
     private func monitor(_ run: Run) {
         let disk = DiskSpaceMonitor(freeBytes: environment.freeBytes)
         let interval = environment.diskCheckInterval
+        // Found out during the countdown.
+        if hasOutdatedWindows { reportMissingWindows() }
+        cameraChanged()
         monitors = [
             Task { [weak self] in
                 for await event in disk.events(for: run.folder, interval: interval) {
@@ -457,12 +492,16 @@ final class RecordingCoordinator: FeatureCoordinator {
                         clear(.droppingFrames)
                     }
                     last = current
+                    if hasOutdatedWindows { updateRecordedWindows() }
                 }
             },
         ]
         if case .region = run.target.capture { regionFrame.show(around: run.target.area) }
         // The rings are windows of their own, so a recording of a single window can't show them.
-        if case .window = run.target.capture { return }
+        switch run.target.capture {
+        case .window, .camera: return
+        case .display, .region: break
+        }
         clicks.start { [weak self] in
             guard let self else { return false }
             return phase == .recording && settings.highlightsClicks
@@ -510,6 +549,16 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
     }
 
+    /// A camera that comes back continues by itself. One that fails ends the recording, through its `CameraCaptureSource`.
+    private func cameraChanged() {
+        guard run?.target.capture == .camera, let camera else { return }
+        switch camera.status {
+        case .disconnected, .noCamera, .off: add(.cameraLost)
+        case .running: clear(.cameraLost)
+        case .starting, .failed: break
+        }
+    }
+
     private func add(_ problem: RecordingProblem) {
         guard isRecording, !problems.contains(problem) else { return }
         problems.removeAll { $0.id == problem.id }
@@ -546,16 +595,38 @@ final class RecordingCoordinator: FeatureCoordinator {
         needsWindowUpdate = true
         guard windowUpdate == nil else { return }
         windowUpdate = Task {
-            while needsWindowUpdate, let session = run?.session {
+            var failures = 0
+            while needsWindowUpdate, let run {
                 needsWindowUpdate = false
+                let ids = recordedWindows.windowIDs
                 do {
-                    try await session.updateVisibleWindows(Array(recordedWindows.windowIDs))
+                    try await run.session.updateVisibleWindows(Array(ids))
+                    guard self.run?.id == run.id else { continue }
+                    failures = 0
+                    shownWindowIDs = ids
+                    hasOutdatedWindows = false
+                    clear(.windowMissing)
                 } catch {
                     log.error("Could not change the recorded windows, code \((error as NSError).code)")
+                    guard self.run?.id == run.id else { continue }
+                    failures += 1
+                    if failures < 4 {
+                        try? await Task.sleep(for: environment.windowRetryDelay * failures)
+                        needsWindowUpdate = true
+                    } else {
+                        // The monitor tries again every few seconds.
+                        hasOutdatedWindows = true
+                        reportMissingWindows()
+                    }
                 }
             }
             windowUpdate = nil
         }
+    }
+
+    /// Windows that only closed are not missed by anybody.
+    private func reportMissingWindows() {
+        if !recordedWindows.windowIDs.isSubset(of: shownWindowIDs) { add(.windowMissing) }
     }
 
     // MARK: Pausing, discarding
@@ -664,7 +735,9 @@ final class RecordingCoordinator: FeatureCoordinator {
         switch result {
         case .success(let recording):
             openForReview(recording.url)
-            let isDisplayGone = !environment.displays().contains { $0.uuid == run.target.display.uuid }
+            let isDisplayGone =
+                run.target.capture != .camera
+                && !environment.displays().contains { $0.uuid == run.target.display.uuid }
             if let notice = Self.notice(for: reason, isDisplayGone: isDisplayGone) { notices.post(notice) }
         case .failure(RecordingError.nothingRecorded):
             notices.post(
@@ -698,6 +771,13 @@ final class RecordingCoordinator: FeatureCoordinator {
                 "internaldrive",
                 "The disk is almost full",
                 "The recording was stopped and saved. Free some space before the next one."
+            )
+        case .ended(.cameraUnavailable):
+            make(
+                .warning,
+                "video.slash",
+                "The recording ended early",
+                "The camera stopped working. Everything up to then was saved."
             )
         case .ended(let error) where isDisplayGone || error == .targetUnavailable:
             make(
@@ -868,7 +948,9 @@ final class RecordingCoordinator: FeatureCoordinator {
                     return nil
                 }
             }
-            let image = try await environment.takePicture(target.capture, Array(recordedWindows.windowIDs))
+            // The camera has no screenshots. Whoever asks for one wants the screen.
+            let capture = target.capture == .camera ? .display(target.display.id) : target.capture
+            let image = try await environment.takePicture(capture, Array(recordedWindows.windowIDs))
             let folder = folder.appending(path: "Screenshots", directoryHint: .isDirectory)
             let url = try await Task.detached { try Screenshotter.save(image, to: folder) }.value
             try Screenshotter.copy(image, to: environment.pasteboard)

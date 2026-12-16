@@ -272,7 +272,7 @@ import Testing
         let phases: [RecordingPhase] = [.notRecording, .preparing, .countdown, .recording, .paused, .finalizing]
         let problems: [RecordingProblem] = [
             .microphoneSilent, .microphoneLost(switchedToDefault: true), .microphoneLost(switchedToDefault: false),
-            .lowDiskSpace(freeBytes: 0), .driveMissing, .droppingFrames,
+            .lowDiskSpace(freeBytes: 0), .driveMissing, .droppingFrames, .windowMissing,
         ]
         let names =
             phases.map(MenuBarIcon.symbol) + problems.map(\.notice.symbol) + [

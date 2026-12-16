@@ -7,6 +7,9 @@ enum PreflightProblem: Equatable, Identifiable {
     /// `canAsk`: macOS has not asked yet, so a button can bring up its question.
     case microphoneAccess(canAsk: Bool)
     case noMicrophone
+    /// As above, for the camera.
+    case cameraAccess(canAsk: Bool)
+    case noCamera
     case driveMissing
     case folderNotWritable
     case diskFull(freeBytes: Int64)
@@ -15,6 +18,7 @@ enum PreflightProblem: Equatable, Identifiable {
         switch self {
         case .screenRecording: "screen"
         case .microphoneAccess, .noMicrophone: "microphone"
+        case .cameraAccess, .noCamera: "camera"
         case .driveMissing, .folderNotWritable, .diskFull: "storage"
         }
     }
@@ -25,9 +29,17 @@ enum PreflightProblem: Equatable, Identifiable {
 
 /// The checks before every recording (spec 4, 6.6, 9.1).
 enum Preflight {
+    /// Where the picture comes from, and what is known about it.
+    enum Picture: Equatable {
+        case screen
+        /// `isAllowed` is also true for generated cameras, which need no permission.
+        case camera(isAllowed: Bool, isConnected: Bool)
+    }
+
     @MainActor
     static func problems(
         permissions: PermissionsManager,
+        picture: Picture = .screen,
         folder: URL,
         wantsMicrophone: Bool,
         hasMicrophone: Bool,
@@ -35,7 +47,14 @@ enum Preflight {
     ) async -> [PreflightProblem] {
         permissions.refresh()
         var problems: [PreflightProblem] = []
-        if permissions.status(for: .screenRecording) != .granted { problems.append(.screenRecording) }
+        switch picture {
+        case .screen:
+            if permissions.status(for: .screenRecording) != .granted { problems.append(.screenRecording) }
+        case .camera(isAllowed: false, _):
+            problems.append(.cameraAccess(canAsk: permissions.status(for: .camera) == .notDetermined))
+        case .camera(isAllowed: true, let isConnected):
+            if !isConnected { problems.append(.noCamera) }
+        }
         if wantsMicrophone {
             switch permissions.status(for: .microphone) {
             case .granted: if !hasMicrophone { problems.append(.noMicrophone) }
