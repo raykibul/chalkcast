@@ -261,3 +261,18 @@ struct CaptureSessionFrameSourceTests {
         await pipeline.stop()
     }
 }
+
+@Suite struct HostTimeTests {
+    /// Sound and picture fit together only if both have the time of the Mac's clock.
+    @Test func framesAreMovedToTheClockOfTheMac() throws {
+        let host = CMClockGetHostTimeClock()
+        let device = try CMTimebase(sourceClock: host)
+        try device.setTime(CMTime(value: 5, timescale: 1))
+        try device.setRate(1)
+        let converted = HostTime.convert(device.time, from: device)
+        #expect(abs((converted - CMClockGetTime(host)).seconds) < 0.1)
+
+        let time = CMTime(value: 7, timescale: 1)
+        #expect(HostTime.convert(time, from: nil) == time)
+    }
+}

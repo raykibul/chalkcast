@@ -67,6 +67,9 @@ public enum CaptureTarget: Sendable, Equatable {
     case window(CGWindowID)
     /// Part of a display. The rectangle is in points relative to that display, origin at its top left.
     case region(CGDirectDisplayID, CGRect)
+    /// The camera picture, full frame. CaptureKit has no camera: the app passes a `CaptureSource` of its own, and
+    /// `ScreenCaptureSource` refuses this target.
+    case camera
 }
 
 /// Everything a recording needs to know up front.

@@ -83,7 +83,7 @@ public actor RecordingSession {
 
     /// What tests replace.
     struct Seams: Sendable {
-        var remux: Remuxer = passthroughRemux
+        var remux: Remuxer = convertForSharing
         /// How long `stop()` may take for a file of so many bytes.
         var finishingLimit: @Sendable (Int64) -> Duration = RecordingFiles.finishingLimit
         var encoderAcceptsVideo: @Sendable () -> Bool = { true }

@@ -136,7 +136,9 @@ enum RecordingFiles {
         let folder = inProgressFolder(in: library)
         var count = 0
         for leftover in conversions(in: folder) {
-            guard let claim = InProgressClaim.claim(folder.appending(path: leftover.baseName + ".mov")) else { continue }
+            guard let claim = InProgressClaim.claim(folder.appending(path: leftover.baseName + ".mov")) else {
+                continue
+            }
             defer { claim.release() }
             if (try? FileManager.default.removeItem(at: leftover.file)) != nil { count += 1 }
         }
@@ -151,7 +153,8 @@ enum RecordingFiles {
             let parts = name.dropLast(remuxSuffix.count)
             let tag = parts.suffix(conversionTagLength)
             let baseName = parts.dropLast(conversionTagLength + 1)
-            guard !baseName.isEmpty, tag.allSatisfy(\.isHexDigit), parts.dropLast(conversionTagLength).last == "." else {
+            guard !baseName.isEmpty, tag.allSatisfy(\.isHexDigit), parts.dropLast(conversionTagLength).last == "."
+            else {
                 return nil
             }
             return (folder.appending(path: name), String(baseName))
@@ -160,6 +163,22 @@ enum RecordingFiles {
 }
 
 typealias Remuxer = @Sendable (_ movie: URL, _ output: URL) async throws -> Void
+
+/// What a finished recording goes through: an `.mp4` that other apps play with all of its sound.
+@Sendable func convertForSharing(_ movie: URL, to output: URL) async throws {
+    if try await AVURLAsset(url: movie).loadTracks(withMediaType: .audio).count > 1 {
+        do {
+            try await SoundMixer.mix(movie, to: output)
+            try await verify(output, against: movie, audioTracks: 1)
+            return
+        } catch {
+            try Task.checkCancellation()
+            log.error("Mixing failed, keeping the tracks apart: \(error.localizedDescription, privacy: .private)")
+            try? FileManager.default.removeItem(at: output)
+        }
+    }
+    try await passthroughRemux(movie, to: output)
+}
 
 /// Rewraps a movie as `.mp4` without encoding it again, and checks that nothing got lost on the way.
 @Sendable func passthroughRemux(_ movie: URL, to output: URL) async throws {
@@ -170,9 +189,17 @@ typealias Remuxer = @Sendable (_ movie: URL, _ output: URL) async throws -> Void
     // `shouldOptimizeForNetworkUse` stays off: it writes everything twice, which takes several times as long.
     try await export.export(to: output, as: .mp4)
 
-    let result = AVURLAsset(url: output)
-    let (before, after) = try await (asset.load(.duration, .tracks), result.load(.duration, .tracks))
-    guard before.1.count == after.1.count, abs(before.0.seconds - after.0.seconds) < 0.5 else {
-        throw CocoaError(.fileWriteUnknown)
-    }
+    try await verify(output, against: movie)
+}
+
+/// Throws unless `output` is as long as `movie` and has its tracks, or the given number of audio tracks.
+private func verify(_ output: URL, against movie: URL, audioTracks: Int? = nil) async throws {
+    let (before, after) = try await (
+        AVURLAsset(url: movie).load(.duration, .tracks), AVURLAsset(url: output).load(.duration, .tracks)
+    )
+    func count(_ tracks: [AVAssetTrack], _ type: AVMediaType) -> Int { tracks.filter { $0.mediaType == type }.count }
+    guard count(before.1, .video) == count(after.1, .video),
+        count(after.1, .audio) == audioTracks ?? count(before.1, .audio),
+        abs(before.0.seconds - after.0.seconds) < 0.5
+    else { throw CocoaError(.fileWriteUnknown) }
 }

@@ -51,7 +51,7 @@ public enum RecordingRecovery {
     /// Converts the recording to `.mp4` and moves it into `library`, returning where it is now. Falls back to the
     /// `.mov` like a normal stop. On an error the unfinished file stays in place.
     public static func recover(_ recording: InterruptedRecording, into library: URL) async throws -> FinishedRecording {
-        try await recover(recording, into: library, remux: passthroughRemux)
+        try await recover(recording, into: library, remux: convertForSharing)
     }
 
     static func recover(

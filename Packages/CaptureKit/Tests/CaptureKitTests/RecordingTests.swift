@@ -26,7 +26,7 @@ import Testing
         let size = preset.videoSize(for: script.screenSize)
         #expect(movie.size == size && recording.videoSize == size)
         #expect(movie.codec == (codec == .hevc ? .hevc : .h264))
-        #expect(movie.audioChannels == [1, 2])
+        #expect(movie.audioChannels == [2], "microphone and system sound in one track")
         #expect(abs(movie.duration - 5.3) < 0.03)
         #expect(abs(movie.videoEnd - 5.3) < 0.01)
         #expect(movie.audioEnds.allSatisfy { abs($0 - 5.3) < 0.03 })
@@ -36,7 +36,7 @@ import Testing
 
         guard FFprobe.isInstalled else { return }
         let report = try await FFprobe.report(recording.url)
-        #expect(report.streams.map(\.codecName) == [codec == .hevc ? "hevc" : "h264", "aac", "aac"])
+        #expect(report.streams.map(\.codecName) == [codec == .hevc ? "hevc" : "h264", "aac"])
         #expect(report.streams.first?.codecTagString == (codec == .hevc ? "hvc1" : "avc1"))
         #expect(report.streams.first?.width == Int(size.width) && report.streams.first?.height == Int(size.height))
         #expect(abs((Double(report.format.duration) ?? 0) - 5.3) < 0.03)
@@ -53,7 +53,8 @@ import Testing
         var script = SyntheticCaptureSource.Script()
         script.microphoneSampleRate = sampleRate
         script.microphoneChannels = channels
-        let rig = Rig(library.configuration(systemAudio: true), script: script)
+        // The tracks stay apart, to look at each.
+        let rig = Rig(library.configuration(systemAudio: true), script: script, seams: .init(remux: passthroughRemux))
         try await rig.begin(preroll: 0.537)
         await rig.advance(4.213)
         await rig.session.pause()

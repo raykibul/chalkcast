@@ -23,6 +23,8 @@ public final class SyntheticCaptureSource: CaptureSource {
         public var beatInterval = 1.0
         /// How long each flash and beep lasts.
         public var beatLength = 0.1
+        /// How loud each beep is, in either track.
+        public var beatAmplitude: Float = 0.5
         /// Times at which the screen does not change, so only idle frames are sent.
         public var stillScreen: [Range<Double>] = []
         /// Times at which the microphone delivers digital silence.
@@ -248,7 +250,8 @@ public final class SyntheticCaptureSource: CaptureSource {
     private func tone(from first: Int, count: Int, rate: Double) -> [Float] {
         (first..<first + count).map { index in
             let time = Double(index) / rate
-            return isBeat(time) ? 0.5 * Float(sin(time * 2 * .pi * 1000)) : 0.01 * Float(sin(time * 2 * .pi * 220))
+            return isBeat(time)
+                ? script.beatAmplitude * Float(sin(time * 2 * .pi * 1000)) : 0.01 * Float(sin(time * 2 * .pi * 220))
         }
     }
 
