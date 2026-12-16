@@ -53,13 +53,28 @@ public final class LibraryStore {
         }
     }
 
-    /// `moveToTrash` is replaceable so that tests don't fill the real Trash, `saveContext` so that they can make a save
-    /// fail.
+    /// As above, with a replacement for the Trash, so that test runs of the app don't fill the real one.
+    public convenience init(
+        folder: URL,
+        storeURL: URL?,
+        thumbnailFolder: URL,
+        moveToTrash: @escaping (URL) throws -> Void
+    ) throws {
+        try self.init(
+            folder: folder,
+            storeURL: storeURL,
+            thumbnailFolder: thumbnailFolder,
+            saveContext: { try $0.save() },
+            moveToTrash: moveToTrash
+        )
+    }
+
+    /// `saveContext` is replaceable so that tests can make a save fail.
     init(
         folder: URL,
         storeURL: URL?,
         thumbnailFolder: URL,
-        saveContext: @escaping (ModelContext) throws -> Void = { try $0.save() },
+        saveContext: @escaping (ModelContext) throws -> Void,
         moveToTrash: @escaping (URL) throws -> Void
     ) throws {
         self.folder = folder
