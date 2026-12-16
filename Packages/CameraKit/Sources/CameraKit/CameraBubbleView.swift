@@ -38,6 +38,10 @@ public final class CameraBubbleView: NSView {
     // MARK: Frames
 
     /// Shows the frames of a pipeline from now on, replacing an earlier connection.
+    ///
+    /// The view cannot tell that its window is hidden: frames are processed and drawn as before. When hiding the bubble,
+    /// call `CameraPipeline.stop`, which also turns the camera's light off, or `disconnect` to keep the camera ready; a
+    /// pipeline without consumers does no work per frame.
     public func connect(to pipeline: CameraPipeline) {
         disconnect()
         self.pipeline = pipeline

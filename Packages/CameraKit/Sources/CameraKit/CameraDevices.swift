@@ -18,7 +18,8 @@ public struct CameraDevice: Sendable, Equatable, Identifiable {
 
 /// Lists cameras. Looking at the list neither switches a camera on nor asks for permission.
 ///
-/// iPhones only show up when the app's Info.plist has `NSCameraUseContinuityCameraDeviceType` set to true.
+/// An iPhone is only recognized as `.continuity` when the app's Info.plist has `NSCameraUseContinuityCameraDeviceType` set
+/// to true. Without it, macOS reports the iPhone as a built-in camera.
 public enum CameraDevices {
     /// All connected cameras.
     public static func available() -> [CameraDevice] {
