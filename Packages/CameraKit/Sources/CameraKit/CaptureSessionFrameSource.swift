@@ -1,5 +1,6 @@
 import Dispatch
 import Foundation
+import Synchronization
 
 /// A real camera. Survives unplugging: when the same camera comes back, frames continue by themselves.
 ///
@@ -21,6 +22,13 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
         var lastRecovery: ContinuousClock.Instant?
     }
 
+    /// Tells what the camera reports now from what an earlier opening still had on its way.
+    private struct Current {
+        /// Changes whenever the camera is opened or closed.
+        var number = 0
+        var portraitIsActive = false
+    }
+
     /// A camera that fails again this soon after a restart is given up on.
     private static let recoveryInterval = Duration.seconds(5)
 
@@ -28,6 +36,7 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
     private let camera: any CameraHardware
     private let queue = DispatchQueue(label: "com.raykibul.chalkcast.camera.session", qos: .userInitiated)
     private let session = Session()
+    private let current = Mutex(Current())
 
     /// - Parameter deviceID: A `CameraDevice.id`, or nil for the system's default camera.
     public convenience init(deviceID: String?) {
@@ -70,18 +79,45 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
 
     private func close() {
         camera.unwatch()
-        camera.close()
+        closeCamera()
         session.client = nil
+    }
+
+    private func closeCamera() {
+        current.withLock { $0.number += 1 }
+        camera.close()
         session.isOpen = false
     }
 
     private func open() throws {
         guard let client = session.client else { return }
+        let (number, portraitWasActive) = current.withLock { current in
+            current.number += 1
+            defer { current.portraitIsActive = false }
+            return (current.number, current.portraitIsActive)
+        }
+        // Before the first frame: until the camera says otherwise, the app has to do the blurring.
+        if portraitWasActive { client.onEvent(.systemPortraitChanged(isActive: false)) }
         session.cameraID = try camera.open(
             deviceID: session.cameraID,
             queue: client.queue,
-            onFrame: client.onFrame,
-            onPortrait: { client.onEvent(.systemPortraitChanged(isActive: $0)) }
+            handlers: CameraHardwareHandlers(
+                onFrame: { [weak self] frame in
+                    if self?.current.withLock({ $0.number == number }) == true { client.onFrame(frame) }
+                },
+                onPortrait: { [weak self] isActive in
+                    let isNews = self?.current.withLock { current in
+                        guard current.number == number, current.portraitIsActive != isActive else { return false }
+                        current.portraitIsActive = isActive
+                        return true
+                    }
+                    if isNews == true { client.onEvent(.systemPortraitChanged(isActive: isActive)) }
+                },
+                onError: { [weak self] in
+                    guard let self else { return }
+                    self.queue.async { self.recover(from: number) }
+                }
+            )
         )
         session.isOpen = true
     }
@@ -91,8 +127,7 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
         switch change {
         case .disconnected(let id):
             guard id == session.cameraID else { return }
-            camera.close()
-            session.isOpen = false
+            closeCamera()
             client.onEvent(.disconnected)
         case .connected(let id):
             guard !session.isOpen, id == session.cameraID else { return }
@@ -102,21 +137,23 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
             } catch {
                 client.onEvent(.failed)
             }
-        case .stoppedWithError:
-            guard session.isOpen else { return }
-            camera.close()
-            session.isOpen = false
-            let now = ContinuousClock.now
-            if let last = session.lastRecovery, now - last < Self.recoveryInterval {
-                client.onEvent(.failed)
-                return
-            }
-            session.lastRecovery = now
-            do {
-                try open()
-            } catch {
-                client.onEvent(.failed)
-            }
+        }
+    }
+
+    /// Restarts after an error in opening `number`. Later errors of an opening that was already replaced are ignored.
+    private func recover(from number: Int) {
+        guard let client = session.client, session.isOpen, current.withLock({ $0.number == number }) else { return }
+        closeCamera()
+        let now = ContinuousClock.now
+        if let last = session.lastRecovery, now - last < Self.recoveryInterval {
+            client.onEvent(.failed)
+            return
+        }
+        session.lastRecovery = now
+        do {
+            try open()
+        } catch {
+            client.onEvent(.failed)
         }
     }
 }

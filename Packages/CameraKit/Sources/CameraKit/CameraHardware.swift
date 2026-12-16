@@ -4,7 +4,16 @@ import Synchronization
 enum CameraHardwareChange: Sendable, Equatable {
     case connected(String)
     case disconnected(String)
-    case stoppedWithError
+}
+
+/// What an open camera reports, from any thread unless noted.
+struct CameraHardwareHandlers: Sendable {
+    /// Called on the queue given to `open`.
+    let onFrame: @Sendable (CameraFrame) -> Void
+    /// Called with the current state on every opening, and again on every change.
+    let onPortrait: @Sendable (Bool) -> Void
+    /// The camera stopped because of an error. Can come more than once.
+    let onError: @Sendable () -> Void
 }
 
 /// The part of the camera that needs a permission and a device. Kept thin because tests cannot reach the real one.
@@ -16,8 +25,7 @@ protocol CameraHardware: AnyObject, Sendable {
     func open(
         deviceID: String?,
         queue: DispatchQueue,
-        onFrame: @escaping @Sendable (CameraFrame) -> Void,
-        onPortrait: @escaping @Sendable (Bool) -> Void
+        handlers: CameraHardwareHandlers
     ) throws -> String
     func close()
     /// Reports changes of any camera until `unwatch`.
@@ -33,15 +41,13 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
     private var portraitObservation: NSKeyValueObservation?
     private var errorObserver: NotificationObserver?
     private var deviceObservers: [NotificationObserver] = []
-    private var onChange: (@Sendable (CameraHardwareChange) -> Void)?
 
     var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .video) == .authorized }
 
     func open(
         deviceID: String?,
         queue: DispatchQueue,
-        onFrame: @escaping @Sendable (CameraFrame) -> Void,
-        onPortrait: @escaping @Sendable (Bool) -> Void
+        handlers: CameraHardwareHandlers
     ) throws -> String {
         let device = deviceID.map { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .video)
         guard let device else { throw CameraSourceError.cameraNotFound }
@@ -49,7 +55,7 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
 
         let session = AVCaptureSession()
         let output = AVCaptureVideoDataOutput()
-        let receiver = FrameReceiver(onFrame: onFrame)
+        let receiver = FrameReceiver(onFrame: handlers.onFrame)
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.setSampleBufferDelegate(receiver, queue: queue)
@@ -65,10 +71,8 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
         session.commitConfiguration()
         Self.limitFrameRate(of: device)
 
-        if let onChange {
-            errorObserver = NotificationObserver(AVCaptureSession.runtimeErrorNotification, object: session) { _ in
-                onChange(.stoppedWithError)
-            }
+        errorObserver = NotificationObserver(AVCaptureSession.runtimeErrorNotification, object: session) { _ in
+            handlers.onError()
         }
         session.startRunning()
         self.session = session
@@ -77,9 +81,8 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
             close()
             throw CameraSourceError.cannotOpenCamera
         }
-        if device.isPortraitEffectActive { onPortrait(true) }
-        portraitObservation = device.observe(\.isPortraitEffectActive, options: [.new]) { _, change in
-            if let isActive = change.newValue { onPortrait(isActive) }
+        portraitObservation = device.observe(\.isPortraitEffectActive, options: [.initial, .new]) { _, change in
+            if let isActive = change.newValue { handlers.onPortrait(isActive) }
         }
         return device.uniqueID
     }
@@ -95,7 +98,6 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
     }
 
     func watch(_ onChange: @escaping @Sendable (CameraHardwareChange) -> Void) {
-        self.onChange = onChange
         deviceObservers = [
             NotificationObserver(AVCaptureDevice.wasConnectedNotification) {
                 if let device = $0.object as? AVCaptureDevice { onChange(.connected(device.uniqueID)) }
@@ -109,7 +111,6 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
     func unwatch() {
         for observer in deviceObservers { observer.cancel() }
         deviceObservers = []
-        onChange = nil
     }
 
     /// Cameras that can do 60 fps would otherwise double the work.

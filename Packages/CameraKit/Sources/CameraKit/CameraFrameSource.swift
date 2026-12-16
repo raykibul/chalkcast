@@ -22,7 +22,8 @@ public enum CameraSourceEvent: Sendable, Equatable {
     case disconnected
     /// The camera is back and frames are flowing again.
     case reconnected
-    /// The Portrait effect from Control Center was switched on or off. Sent once at start if it is on.
+    /// The Portrait effect from Control Center was switched on or off. It counts as off until a source reports it, and
+    /// again after `disconnected` and `failed`.
     case systemPortraitChanged(isActive: Bool)
     /// The camera stopped and could not be restarted.
     case failed

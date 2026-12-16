@@ -24,7 +24,7 @@ public final class CameraPipeline: Sendable {
         public var deliveredFrames = 0
         /// Frames lost because consumers held on to too many earlier ones.
         public var droppedFrames = 0
-        /// Frames that used the mask of the frame before because that one took too long.
+        /// Frames that used an earlier mask, because of `maskInterval` or because the frame before took too long.
         public var reusedMasks = 0
         /// Time spent per delivered or dropped frame, on average.
         public var averageFrameDuration: Duration = .zero
@@ -33,6 +33,10 @@ public final class CameraPipeline: Sendable {
     private struct State {
         var settings = FrameProcessor.Settings()
         var systemPortraitIsActive = false
+        /// Between `.disconnected` or `.failed` and `.reconnected`. Frames that still arrive are ignored.
+        var isInterrupted = false
+        /// The source gave up, so `start` has to start it again.
+        var hasFailed = false
         var consumers: [ConsumerID: @Sendable (CameraFrame) -> Void] = [:]
         var listeners: [UUID: AsyncStream<CameraSourceEvent>.Continuation] = [:]
         var statistics = Statistics()
@@ -103,6 +107,12 @@ public final class CameraPipeline: Sendable {
         set { state.withLock { $0.settings.quality = newValue } }
     }
 
+    /// How often the person is cut out again. Every second frame by default, which saves much of the camera's CPU use.
+    public var maskInterval: MaskInterval {
+        get { state.withLock { $0.settings.maskInterval } }
+        set { state.withLock { $0.settings.maskInterval = newValue } }
+    }
+
     /// Whether the Portrait effect from Control Center is on for the running camera.
     public var isSystemPortraitActive: Bool { state.withLock { $0.systemPortraitIsActive } }
 
@@ -110,13 +120,15 @@ public final class CameraPipeline: Sendable {
 
     // MARK: Running
 
-    /// Turns the camera on. Does nothing when it is already on.
+    /// Turns the camera on. Does nothing when it is already on or waiting for an unplugged camera. After
+    /// `CameraSourceEvent.failed` it tries again.
     /// - Throws: `CameraSourceError`. Never causes a permission prompt.
     public func start() async throws {
         try await onControlQueue { pipeline in try pipeline.startSource() }
     }
 
-    /// Turns the camera, and with it the green light, off. Consumers stay connected.
+    /// Turns the camera, and with it the green light, off. Consumers stay connected, but get no more frames
+    /// once this returns.
     public func stop() async {
         try? await onControlQueue { pipeline in pipeline.stopSource() }
     }
@@ -139,13 +151,19 @@ public final class CameraPipeline: Sendable {
     }
 
     private func startSource() throws {
-        guard !control.isRunning else { return }
+        if control.isRunning {
+            guard state.withLock({ $0.hasFailed }) else { return }
+            stopSource()
+        }
         let run = beginRun()
         frameQueue.async { [stage] in stage.processor.reset() }
         try control.source.start(
             on: frameQueue,
             onFrame: { [weak self] frame in self?.process(frame, run: run) },
-            onEvent: { [weak self] event in self?.handle(event, run: run) }
+            // In line with the frames: one that is being worked on is delivered before the event, never after it.
+            onEvent: { [weak self, frameQueue] event in
+                frameQueue.async { [weak self] in self?.handle(event, run: run) }
+            }
         )
         control.isRunning = true
     }
@@ -158,6 +176,8 @@ public final class CameraPipeline: Sendable {
             $0.run += 1
             $0.systemPortraitIsActive = false
         }
+        // Let a frame that is being worked on finish, so nothing arrives after `stop`.
+        frameQueue.sync {}
     }
 
     private func beginRun() -> Int {
@@ -166,6 +186,8 @@ public final class CameraPipeline: Sendable {
             $0.statistics = Statistics()
             $0.totalDuration = .zero
             $0.systemPortraitIsActive = false
+            $0.isInterrupted = false
+            $0.hasFailed = false
             return $0.run
         }
     }
@@ -189,7 +211,8 @@ public final class CameraPipeline: Sendable {
         state.withLock { _ = $0.consumers.removeValue(forKey: id) }
     }
 
-    /// Camera events from now on. Each call returns an independent stream that lasts as long as the pipeline.
+    /// Camera events from now on. After `.disconnected` and `.failed` no consumer gets a frame until `.reconnected` or the
+    /// next `start`, so it is safe to clear the bubble then. Each call returns an independent stream that lasts as long as the pipeline.
     public func events() -> AsyncStream<CameraSourceEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: CameraSourceEvent.self)
         let id = UUID()
@@ -201,20 +224,37 @@ public final class CameraPipeline: Sendable {
     }
 
     private func handle(_ event: CameraSourceEvent, run: Int) {
+        dispatchPrecondition(condition: .onQueue(frameQueue))
+        var events = [event]
         let listeners = state.withLock { state -> [AsyncStream<CameraSourceEvent>.Continuation] in
             guard state.run == run else { return [] }
-            if case .systemPortraitChanged(let isActive) = event { state.systemPortraitIsActive = isActive }
+            switch event {
+            case .systemPortraitChanged(let isActive):
+                if isActive == state.systemPortraitIsActive { events = [] }
+                state.systemPortraitIsActive = isActive
+            case .disconnected, .failed:
+                state.isInterrupted = true
+                state.hasFailed = event == .failed
+                // Unknown until the camera is back. Assuming it is off keeps the app's own blur on.
+                if state.systemPortraitIsActive { events.insert(.systemPortraitChanged(isActive: false), at: 0) }
+                state.systemPortraitIsActive = false
+            case .reconnected:
+                state.isInterrupted = false
+                state.hasFailed = false
+                stage.processor.reset()
+            }
             return Array(state.listeners.values)
         }
-        for listener in listeners { listener.yield(event) }
-        if event == .reconnected { frameQueue.async { [stage] in stage.processor.reset() } }
+        for listener in listeners {
+            for event in events { listener.yield(event) }
+        }
     }
 
     private func process(_ frame: CameraFrame, run: Int) {
         dispatchPrecondition(condition: .onQueue(frameQueue))
         let settings = state.withLock { state -> FrameProcessor.Settings? in
             // Nobody is watching: save the energy.
-            guard state.run == run, !state.consumers.isEmpty else { return nil }
+            guard state.run == run, !state.isInterrupted, !state.consumers.isEmpty else { return nil }
             var settings = state.settings
             if state.systemPortraitIsActive, case .blur = settings.effect { settings.effect = .none }
             return settings

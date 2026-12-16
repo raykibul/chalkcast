@@ -18,6 +18,7 @@ private final class ManualSource: CameraFrameSource {
     private let client = Mutex<Client?>(nil)
     private let last = Mutex<Client?>(nil)
     private let error: CameraSourceError?
+    let starts = Recorder<Bool>()
     let stops = Recorder<Bool>()
 
     init(error: CameraSourceError? = nil) { self.error = error }
@@ -33,6 +34,7 @@ private final class ManualSource: CameraFrameSource {
         let new = Client(queue: queue, onFrame: onFrame, onEvent: onEvent)
         client.withLock { $0 = new }
         last.withLock { $0 = new }
+        starts.append(true)
     }
 
     func stop() {
@@ -50,7 +52,27 @@ private final class ManualSource: CameraFrameSource {
         client.queue.sync { client.onFrame(frame) }
     }
 
+    /// Sends a frame without waiting for it.
+    func post() {
+        let frame = CameraFrame(pixelBuffer: picture { _, _ in .clear }, time: .zero)
+        guard let client = last.withLock({ $0 }) else { return }
+        client.queue.async { client.onFrame(frame) }
+    }
+
     func send(_ event: CameraSourceEvent) { last.withLock { $0 }?.onEvent(event) }
+}
+
+/// Waits for a signal before it answers.
+private final class BlockingSegmenter: PersonSegmenting {
+    var usesFastQuality = false
+    let entered = Recorder<Bool>()
+    let proceed = DispatchSemaphore(value: 0)
+
+    func mask(for picture: CVPixelBuffer) throws -> CVPixelBuffer? {
+        entered.append(true)
+        proceed.wait()
+        return nil
+    }
 }
 
 private func makePipeline(_ source: any CameraFrameSource, mask: sending CVPixelBuffer? = nil) -> CameraPipeline {
@@ -156,6 +178,85 @@ struct CameraPipelineTests {
         }
         #expect(isSharp.values == [false, true, false])
         #expect(pipeline.effect == .blur(strength: 1))
+        await pipeline.stop()
+    }
+
+    /// Segmentation holds a frame while the camera goes away, as Vision does on a slow Mac.
+    @Test func noFrameArrivesAfterTheDisconnectEvent() async throws {
+        let source = ManualSource()
+        let segmenter = BlockingSegmenter()
+        let (entered, proceed) = (segmenter.entered, segmenter.proceed)
+        let pipeline = CameraPipeline(source: source, processor: FrameProcessor(segmenter: segmenter))
+        pipeline.effect = .remove
+        let frames = Recorder<Bool>()
+        pipeline.addConsumer { _ in frames.append(true) }
+        var events = pipeline.events().makeAsyncIterator()
+        try await pipeline.start()
+
+        source.post()
+        #expect(await eventually { entered.values.count == 1 })
+        source.send(.disconnected)
+        // A frame the old camera still had on its way.
+        source.post()
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            proceed.signal()
+            proceed.signal()
+        }
+        #expect(await events.next() == .disconnected)
+        #expect(frames.values.count == 1, "the held frame comes before the event")
+        source.send()
+        #expect(frames.values.count == 1)
+
+        proceed.signal()
+        source.send(.reconnected)
+        #expect(await events.next() == .reconnected)
+        source.send()
+        #expect(frames.values.count == 2)
+        await pipeline.stop()
+    }
+
+    @Test func noFrameArrivesAfterStop() async throws {
+        let source = ManualSource()
+        let pipeline = makePipeline(source)
+        let (begun, finished) = (Recorder<Bool>(), Recorder<Bool>())
+        let proceed = DispatchSemaphore(value: 0)
+        pipeline.addConsumer { _ in
+            begun.append(true)
+            proceed.wait()
+            finished.append(true)
+        }
+        try await pipeline.start()
+        source.post()
+        #expect(await eventually { begun.values.count == 1 })
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            proceed.signal()
+        }
+        await pipeline.stop()
+        #expect(finished.values.count == 1, "stop waits for the frame that is being delivered")
+        source.send()
+        #expect(begun.values.count == 1)
+    }
+
+    @Test func startTriesAgainAfterAFailure() async throws {
+        let source = ManualSource()
+        let pipeline = makePipeline(source)
+        let frames = Recorder<Bool>()
+        pipeline.addConsumer { _ in frames.append(true) }
+        var events = pipeline.events().makeAsyncIterator()
+        try await pipeline.start()
+        source.send(.failed)
+        #expect(await events.next() == .failed)
+        source.send()
+        #expect(frames.values.isEmpty)
+        try await pipeline.start()
+        #expect(source.starts.values.count == 2 && source.stops.values.count == 1 && source.isRunning)
+        source.send()
+        #expect(frames.values.count == 1)
+        // Running again, so another call changes nothing.
+        try await pipeline.start()
+        #expect(source.starts.values.count == 2)
         await pipeline.stop()
     }
 

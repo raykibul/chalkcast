@@ -62,8 +62,10 @@ private final class FakeCamera: CameraHardware {
         var isOpen = false
         var failsToOpen = false
         var onChange: (@Sendable (CameraHardwareChange) -> Void)?
-        var onFrame: (@Sendable (CameraFrame) -> Void)?
-        var onPortrait: (@Sendable (Bool) -> Void)?
+        var portraitIsActive = false
+        var queue: DispatchQueue?
+        /// One entry per successful opening.
+        var handlers: [CameraHardwareHandlers] = []
     }
     let state = Mutex(State())
     let isAuthorized: Bool
@@ -73,17 +75,18 @@ private final class FakeCamera: CameraHardware {
     func open(
         deviceID: String?,
         queue: DispatchQueue,
-        onFrame: @escaping @Sendable (CameraFrame) -> Void,
-        onPortrait: @escaping @Sendable (Bool) -> Void
+        handlers: CameraHardwareHandlers
     ) throws -> String {
-        try state.withLock {
+        let portraitIsActive = try state.withLock {
             $0.openedIDs.append(deviceID)
             if $0.failsToOpen { throw CameraSourceError.cannotOpenCamera }
             $0.isOpen = true
-            $0.onFrame = onFrame
-            $0.onPortrait = onPortrait
-            return deviceID ?? "default-camera"
+            $0.queue = queue
+            $0.handlers.append(handlers)
+            return $0.portraitIsActive
         }
+        handlers.onPortrait(portraitIsActive)
+        return deviceID ?? "default-camera"
     }
 
     func close() { state.withLock { $0.isOpen = false } }
@@ -93,6 +96,8 @@ private final class FakeCamera: CameraHardware {
     func unwatch() { state.withLock { $0.onChange = nil } }
 
     func report(_ change: CameraHardwareChange) { state.withLock { $0.onChange }?(change) }
+    /// What opening number `index` reports through.
+    func handlers(_ index: Int) -> CameraHardwareHandlers { state.withLock { $0.handlers[index] } }
     var isOpen: Bool { state.withLock { $0.isOpen } }
     var openCount: Int { state.withLock { $0.openedIDs.count } }
 }
@@ -147,10 +152,10 @@ struct CaptureSessionFrameSourceTests {
         let camera = FakeCamera()
         let source = CaptureSessionFrameSource(deviceID: "usb", camera: camera)
         try start(source)
-        camera.report(.stoppedWithError)
+        camera.handlers(0).onError()
         #expect(await eventually { camera.openCount == 2 && camera.isOpen })
         #expect(events.values.isEmpty)
-        camera.report(.stoppedWithError)
+        camera.handlers(1).onError()
         #expect(await eventually { events.values == [.failed] })
         #expect(!camera.isOpen)
         source.stop()
@@ -172,8 +177,87 @@ struct CaptureSessionFrameSourceTests {
         let camera = FakeCamera()
         let source = CaptureSessionFrameSource(deviceID: nil, camera: camera)
         try start(source)
-        camera.state.withLock { $0.onPortrait }?(true)
+        camera.handlers(0).onPortrait(true)
         #expect(events.values == [.systemPortraitChanged(isActive: true)])
         source.stop()
+    }
+
+    @Test func aSecondErrorOfTheOldSessionIsIgnored() async throws {
+        let camera = FakeCamera()
+        let source = CaptureSessionFrameSource(deviceID: "usb", camera: camera)
+        try start(source)
+        camera.handlers(0).onError()
+        camera.handlers(0).onError()
+        #expect(await eventually { camera.openCount == 2 })
+        camera.handlers(0).onError()
+        // Handled after everything above, on the same queue.
+        camera.report(.disconnected("usb"))
+        #expect(await eventually { !events.values.isEmpty })
+        #expect(events.values == [.disconnected])
+        source.stop()
+    }
+
+    @Test func nothingComesFromACameraThatWasClosed() async throws {
+        let camera = FakeCamera()
+        let source = CaptureSessionFrameSource(deviceID: "usb", camera: camera)
+        let frames = Recorder<CameraFrame>()
+        try source.start(on: queue, onFrame: { frames.append($0) }, onEvent: { [events] in events.append($0) })
+        let frame = CameraFrame(pixelBuffer: picture { _, _ in .clear }, time: .zero)
+        camera.handlers(0).onFrame(frame)
+        camera.report(.disconnected("usb"))
+        #expect(await eventually { events.values == [.disconnected] })
+        camera.handlers(0).onFrame(frame)
+        camera.handlers(0).onPortrait(true)
+        #expect(frames.values.count == 1 && events.values == [.disconnected])
+        camera.report(.connected("usb"))
+        #expect(await eventually { events.values.count == 2 })
+        camera.handlers(0).onFrame(frame)
+        #expect(frames.values.count == 1)
+        camera.handlers(1).onFrame(frame)
+        #expect(frames.values.count == 2)
+        source.stop()
+    }
+
+    /// Portrait was on, the camera goes away and comes back with Portrait off: the app has to blur again.
+    @Test(arguments: [true, false]) func blurReturnsWhenPortraitEndedWhileTheCameraWasAway(unplugged: Bool) async throws
+    {
+        let camera = FakeCamera()
+        camera.state.withLock { $0.portraitIsActive = true }
+        let pipeline = CameraPipeline(
+            source: CaptureSessionFrameSource(deviceID: "usb", camera: camera),
+            processor: FrameProcessor(segmenter: FakeSegmenter(nil))
+        )
+        pipeline.effect = .blur(strength: 1)
+        let isSharp = Recorder<Bool>()
+        pipeline.addConsumer { isSharp.append(pixel($0.pixelBuffer, 161, 90).red > 250) }
+        let stripes = CameraFrame(
+            pixelBuffer: picture { x, _ in
+                (x / 4).isMultiple(of: 2) ? Pixel(red: 255, green: 255, blue: 255) : Pixel(red: 0, green: 0, blue: 0)
+            },
+            time: .zero
+        )
+        try await pipeline.start()
+        #expect(await eventually { pipeline.isSystemPortraitActive })
+        let queue = try #require(camera.state.withLock { $0.queue })
+        queue.sync { camera.handlers(0).onFrame(stripes) }
+
+        camera.state.withLock { $0.portraitIsActive = false }
+        if unplugged {
+            camera.report(.disconnected("usb"))
+            camera.report(.connected("usb"))
+        } else {
+            camera.handlers(0).onError()
+        }
+        #expect(await eventually { camera.state.withLock { $0.handlers.count } == 2 })
+        // The very first frame already has to be blurred. After unplugging, frames count from `.reconnected` on.
+        #expect(
+            await eventually {
+                queue.sync { camera.handlers(1).onFrame(stripes) }
+                return isSharp.values.count >= 2
+            }
+        )
+        #expect(isSharp.values.prefix(2) == [true, false])
+        #expect(!pipeline.isSystemPortraitActive)
+        await pipeline.stop()
     }
 }
