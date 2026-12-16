@@ -220,13 +220,25 @@ final class RecordingCollectionView: NSCollectionView, NSMenuItemValidation {
     }
 
     override func keyDown(with event: NSEvent) {
-        let isCommand = event.modifierFlags.contains(.command)
+        let isPlain = event.modifierFlags.isDisjoint(with: [.command, .option, .control])
         switch (event.specialKey, event.charactersIgnoringModifiers) {
-        case (.carriageReturn?, _) where !isCommand, (.enter?, _) where !isCommand: actions?.editTitle()
-        case (.delete?, _) where isCommand, (.backspace?, _) where isCommand: actions?.delete()
-        case (.downArrow?, _) where isCommand, (_, "o") where isCommand, (_, " ") where !isCommand: actions?.open()
+        case (.carriageReturn?, _) where isPlain, (.enter?, _) where isPlain: actions?.editTitle()
+        case (_, " ") where isPlain: actions?.open()
         default: super.keyDown(with: event)
         }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Text fields in the same window have their own use for these keys.
+        guard window?.firstResponder === self, !selectionIndexPaths.isEmpty,
+            event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command
+        else { return super.performKeyEquivalent(with: event) }
+        switch (event.specialKey, event.charactersIgnoringModifiers) {
+        case (.delete?, _), (.backspace?, _): actions?.delete()
+        case (.downArrow?, _), (_, "o"): actions?.open()
+        default: return super.performKeyEquivalent(with: event)
+        }
+        return true
     }
 
     @objc func copy(_ sender: Any?) { actions?.copy() }

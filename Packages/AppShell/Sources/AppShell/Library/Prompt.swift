@@ -5,6 +5,7 @@ import AppKit
 struct Prompt {
     struct Choice {
         var title: String
+        /// Loses something for good.
         var isDestructive = false
     }
 
@@ -12,14 +13,17 @@ struct Prompt {
 
     private var exclusions: CaptureExclusions { services.captureExclusions }
 
-    /// Returns the index of the chosen button. The first is the default; one called "Cancel" answers to Escape.
+    /// Returns the index of the chosen button. The first is the default unless it is destructive; one called "Cancel" answers to Escape.
     func ask(_ title: String, _ message: String, choices: [Choice], on window: NSWindow?) async -> Int {
         services.annotation.uncoverWindows()
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         for choice in choices {
-            alert.addButton(withTitle: choice.title).hasDestructiveAction = choice.isDestructive
+            let button = alert.addButton(withTitle: choice.title)
+            button.hasDestructiveAction = choice.isDestructive
+            // What can't be undone takes a deliberate click, not a stray Return.
+            if choice.isDestructive { button.keyEquivalent = "" }
         }
         guard let window else {
             NSApp.activate()

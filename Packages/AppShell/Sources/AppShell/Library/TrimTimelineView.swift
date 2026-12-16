@@ -41,7 +41,9 @@ final class TrimTimelineView: NSView {
             needsDisplay = true
             let moved = state.trim != oldValue.trim
             if moved { needsLayout = true }
-            if moved || state.isEnabled != oldValue.isEnabled { [startHandle, endHandle].forEach { $0.refresh() } }
+            if moved || state.isEnabled != oldValue.isEnabled {
+                for handle in [startHandle, endHandle] { handle.refresh() }
+            }
             if !state.isEnabled, oldValue.isEnabled, window?.firstResponder is TrimHandleView {
                 window?.makeFirstResponder(self)
             }

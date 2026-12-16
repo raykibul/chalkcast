@@ -248,7 +248,7 @@ final class LibraryCoordinator: FeatureCoordinator {
                 ? "The file can't be found. If it turns up in the recordings folder again, so will the recording."
                 : "You can get the \(recordings.count == 1 ? "file" : "files") back from the Trash until you empty it.",
             choices: [
-                .init(title: onlyMissing ? "Remove" : "Move to Trash", isDestructive: true), .init(title: "Cancel"),
+                .init(title: onlyMissing ? "Remove" : "Move to Trash"), .init(title: "Cancel"),
             ],
             on: window
         )
