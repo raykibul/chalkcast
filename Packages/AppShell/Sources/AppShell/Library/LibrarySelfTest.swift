@@ -5,7 +5,7 @@ import Synchronization
 
 extension LibraryCoordinator {
     func selfTest(_ test: SelfTest) async throws {
-        guard let store, let sandbox = services.configuration.sandboxFolder else {
+        guard let store, let sandbox = configuration.sandboxFolder else {
             return test.check("has a library in the sandbox", false)
         }
         test.check("database opens", !problems.contains(.databaseUnavailable))
@@ -25,7 +25,7 @@ extension LibraryCoordinator {
         let hasKeyboard = await canUseKeyboard(window, test)
         test.check(
             "library window is kept out of recordings",
-            !services.recordedWindows.windowIDs.contains(CGWindowID(window.windowNumber))
+            services?.recordedWindows.windowIDs.contains(CGWindowID(window.windowNumber)) == false
         )
         await test.snapshot(window.frameView, as: "empty")
 
@@ -154,12 +154,18 @@ extension LibraryCoordinator {
         await test.snapshot(window.frameView, as: "trim-exact")
         model.setExact(false)
 
+        test.check("an unsaved trim can't be dragged out", !mayDrag([model.id]))
+        await test.check("which is explained first") { window.attachedSheet != nil }
+        if let sheet = window.attachedSheet { await test.snapshot(sheet.frameView, as: "drag-question") }
+        window.answerSheet(2)
+        await test.check("the question goes away") { !review.isAsking }
+
         test.key("s", modifiers: .command, in: window)
         await test.check("saving a trim asks first") { window.attachedSheet != nil }
         if let sheet = window.attachedSheet {
             test.check(
                 "the question is kept out of recordings",
-                !services.recordedWindows.windowIDs.contains(CGWindowID(sheet.windowNumber))
+                services?.recordedWindows.windowIDs.contains(CGWindowID(sheet.windowNumber)) == false
             )
             await test.snapshot(sheet.frameView, as: "trim-question")
         }
@@ -180,13 +186,13 @@ extension LibraryCoordinator {
 
         model.moveTrimStart(to: 3)
         showLibrary()
-        services.quit()
+        services?.quit()
         await test.check("quitting asks about an unsaved trim") { window.attachedSheet != nil }
         test.check("the question comes to the front", isInFront(window))
         await test.snapshot(window.attachedSheet?.frameView ?? window.frameView, as: "quit-question")
         showLibrary()
         test.check("another window can cover the question", !isInFront(window))
-        services.quit()
+        services?.quit()
         test.check("quitting again brings the question back", isInFront(window))
         window.answerSheet(1)
         libraryWindow?.window.close()

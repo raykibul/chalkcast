@@ -15,7 +15,9 @@ struct Prompt {
         var choices: [Choice]
     }
 
-    let services: AppServices
+    let questions: OpenQuestions
+    /// Makes room for the sheet, which the drawing overlay or a whiteboard may cover.
+    let uncoverWindows: () -> Void
     /// Answers instead of the user, in tests.
     var answer: ((Question) -> Int)?
 
@@ -32,12 +34,12 @@ struct Prompt {
             // What can't be undone takes a deliberate click, not a stray Return.
             if choice.isDestructive { button.keyEquivalent = "" }
         }
-        services.annotation.uncoverWindows()
-        services.questions.begin(on: window)
+        uncoverWindows()
+        questions.begin(on: window)
         let response = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
         }
-        services.questions.end(on: window)
+        questions.end(on: window)
         return response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
     }
 

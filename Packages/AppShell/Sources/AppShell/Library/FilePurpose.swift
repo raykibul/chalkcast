@@ -2,13 +2,14 @@ import AVFoundation
 
 /// What a recording's file is wanted for, worded for questions.
 enum FilePurpose {
-    case sharing, copying, exporting
+    case sharing, copying, exporting, dragging
 
     var verb: String {
         switch self {
         case .sharing: "Share"
         case .copying: "Copy"
         case .exporting: "Export"
+        case .dragging: "Drag"
         }
     }
 
@@ -17,8 +18,12 @@ enum FilePurpose {
         case .sharing: "sharing"
         case .copying: "copying"
         case .exporting: "exporting"
+        case .dragging: "dragging"
         }
     }
+
+    /// What is left to do after an answer. A drag can't wait for one.
+    var nextStep: String? { self == .dragging ? "Then drag it again." : nil }
 }
 
 /// Recordings keep microphone and system sound in separate tracks.

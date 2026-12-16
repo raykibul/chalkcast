@@ -7,8 +7,11 @@ import UniformTypeIdentifiers
 final class ReviewController {
     let model: ReviewModel
     private(set) var hosted: HostedWindow!
-    private unowned let library: LibraryCoordinator
+    /// Shared, because a question can outlast the library. Its window going away ends the cycle.
+    private let library: LibraryCoordinator
     private var isPreparingQuestion = false
+    /// The trim for which the teacher chose to drag the whole recording anyway.
+    private var trimLeftOutOfDrags: TrimSelection?
     private var committing: Task<Bool, Never>?
     private var closing: Task<Bool, Never>?
     /// Shows a save panel. Replaceable for tests, which cannot operate one.
@@ -32,8 +35,12 @@ final class ReviewController {
             services: library.services
         )
         hosted.didBecomeKey = { [weak library] in library?.rescan() }
+        hosted.mayDragDocument = { [weak self, weak library] in
+            guard let self, let library else { return false }
+            return library.mayDrag([self.model.id])
+        }
         hosted.shouldClose = { [weak self] in self?.closeOrAsk() ?? true }
-        askForDestination = { [unowned self] in await showSavePanel($0, $1) }
+        askForDestination = { [weak self] in await self?.showSavePanel($0, $1) }
         followRecording()
     }
 
@@ -93,7 +100,7 @@ final class ReviewController {
     /// Returns false if the user cancels.
     func settle(before purpose: FilePurpose) async -> Bool {
         guard !isAsking else {
-            library.services.questions.bringForward()
+            library.questions.bringForward()
             return false
         }
         guard await commitTitle() else { return false }
@@ -104,8 +111,11 @@ final class ReviewController {
         let choices = [trim, .init(title: "Use Whole Recording"), .init(title: "Cancel")].compactMap { $0 }
         let choice = await library.prompt.ask(
             "Trim the recording before \(purpose.gerund) it?",
-            "Your trim isn't saved yet. "
-                + (plan.map { "Trim First: \(Self.explanation($0))" } ?? "It can't be saved right now."),
+            [
+                "Your trim isn't saved yet.",
+                plan.map { "Trim First: \(Self.explanation($0))" } ?? "It can't be saved right now.",
+                purpose.nextStep,
+            ].compactMap { $0 }.joined(separator: " "),
             choices: choices,
             on: window
         )
@@ -113,8 +123,16 @@ final class ReviewController {
         switch choices[choice].title {
         case "Trim First": return await applyTrim()
         case "Cancel": return false
-        default: return true
+        default:
+            if purpose == .dragging { trimLeftOutOfDrags = model.trim }
+            return true
         }
+    }
+
+    /// Whether the file can be dragged as it is. If not, `settle(before: .dragging)` has something to do first.
+    var isSettledForDrag: Bool {
+        guard !isAsking, model.titleDraft == nil, model.activity?.kind != .trimming else { return false }
+        return !model.trim.isTrimmed || model.recording?.isMissing != false || model.trim == trimLeftOutOfDrags
     }
 
     /// Says what will be kept and asks, since the rest is lost. Returns whether the recording was trimmed.
@@ -175,8 +193,8 @@ final class ReviewController {
         panel.nameFieldStringValue = Exporter.suggestedFileName(for: recording.url, preset: preset)
         panel.prompt = "Export"
         panel.message = "Export a copy of “\(recording.title)” (\(preset.title))"
-        library.services.questions.begin(on: window)
-        defer { library.services.questions.end(on: window) }
+        library.questions.begin(on: window)
+        defer { library.questions.end(on: window) }
         return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
     }
 
@@ -185,7 +203,7 @@ final class ReviewController {
     private func closeOrAsk() -> Bool {
         finishComposing()
         if closing != nil {
-            library.services.questions.bringForward()
+            library.questions.bringForward()
             return false
         }
         guard model.activity != nil || model.trim.isTrimmed || model.titleDraft != nil else { return true }
@@ -197,7 +215,7 @@ final class ReviewController {
     func mayClose() async -> Bool {
         if let closing {
             // Quitting while the window is already being closed waits for the same answer.
-            library.services.questions.bringForward()
+            library.questions.bringForward()
             return await closing.value
         }
         let task = Task { await prepareToClose() }
@@ -208,7 +226,7 @@ final class ReviewController {
 
     private func prepareToClose() async -> Bool {
         guard !isAsking else {
-            library.services.questions.bringForward()
+            library.questions.bringForward()
             return false
         }
         isPreparingQuestion = true
