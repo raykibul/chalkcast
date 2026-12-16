@@ -10,7 +10,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "AnnotationRender", dependencies: ["AnnotationKit"]),
-        .testTarget(name: "AnnotationRenderTests", dependencies: ["AnnotationRender"]),
+        .testTarget(name: "AnnotationRenderTests", dependencies: ["AnnotationRender"], exclude: ["References"]),
     ],
     swiftLanguageModes: [.v6]
 )
