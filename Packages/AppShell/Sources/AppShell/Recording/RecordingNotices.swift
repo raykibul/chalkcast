@@ -38,7 +38,7 @@ final class RecordingNotices {
     }
 
     isolated deinit {
-        expiry.values.forEach { $0.cancel() }
+        for task in expiry.values { task.cancel() }
         panel.close()
     }
 

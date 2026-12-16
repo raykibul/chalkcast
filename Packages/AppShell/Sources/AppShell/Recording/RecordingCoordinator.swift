@@ -448,7 +448,7 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
     }
 
-    private func checkTimeLimit(at seconds: TimeInterval) {
+    func checkTimeLimit(at seconds: TimeInterval) {
         guard let minutes = services.settings.timeLimitMinutes else { return }
         let left = TimeInterval(minutes * 60) - seconds
         if left <= 0 {

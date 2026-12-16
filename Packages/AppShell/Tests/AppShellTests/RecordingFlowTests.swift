@@ -76,8 +76,8 @@ import Testing
             #expect(recording.phase == phase)
         }
 
-        func wait(until condition: () -> Bool) async {
-            let deadline = ContinuousClock.now + .seconds(8)
+        func wait(atMost limit: Duration = .seconds(8), until condition: () -> Bool) async {
+            let deadline = ContinuousClock.now + limit
             while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         }
 
@@ -209,6 +209,31 @@ import Testing
         #expect(setup.recording.problems == [.microphoneLost(switchedToDefault: true)])
         #expect(setup.recording.phase == .recording)
         #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func silentMicrophoneIsReported() async throws {
+        let setup = try Setup()
+        setup.script.silentMicrophone = [0..<60]
+        await setup.record(for: .zero)
+        await setup.wait(atMost: .seconds(15)) { !setup.recording.problems.isEmpty }
+        #expect(setup.recording.problems == [.microphoneSilent])
+        #expect(setup.recording.notices.notices.map(\.title) == ["Your microphone is silent"])
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func timeLimitWarnsAndThenSaves() async throws {
+        let setup = try Setup()
+        setup.services.settings.timeLimitMinutes = 5
+        await setup.record()
+        setup.recording.checkTimeLimit(at: 200)
+        #expect(setup.recording.notices.notices.isEmpty)
+        setup.recording.checkTimeLimit(at: 241)
+        #expect(setup.recording.notices.notices.first?.title == "One minute left")
+        #expect(setup.recording.phase == .recording)
+        setup.recording.checkTimeLimit(at: 300)
+        await setup.wait(for: .notRecording)
+        #expect(try setup.movies().count == 1)
+        #expect(setup.recording.notices.notices.first?.title == "Time limit reached")
     }
 
     @Test func captureThatEndsByItselfIsSavedAndExplained() async throws {
