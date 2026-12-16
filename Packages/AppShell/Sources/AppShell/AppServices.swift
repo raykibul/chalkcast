@@ -48,12 +48,12 @@ final class AppServices {
     private(set) lazy var onboarding = OnboardingController(services: self)
 
     private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
-    private(set) lazy var quitController = QuitController { [unowned self] in
-        recording.mayQuit()
-    } prepare: { [unowned self] in
-        await prepareToQuit()
-    } remind: { [unowned self] in
-        questions.bringForward()
+    private(set) lazy var quitController = QuitController { [weak self] in
+        self?.recording.mayQuit() ?? true
+    } prepare: { [weak self] in
+        await self?.prepareToQuit() ?? true
+    } remind: { [weak self] in
+        self?.questions.bringForward()
     }
 
     var features: [any FeatureCoordinator] {

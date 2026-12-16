@@ -363,6 +363,8 @@ struct CapturePicture {
             let region = try Self.clampedRegion(rect, displaySize: filter.contentRect.size)
             area = region
             size = region.size
+        case .camera:
+            throw RecordingError.targetUnavailable
         }
         windowPlace = place
         sourceRect = area

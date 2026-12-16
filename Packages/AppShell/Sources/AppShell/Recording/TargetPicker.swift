@@ -4,7 +4,7 @@ import Observation
 import PlatformKit
 import SwiftUI
 
-/// Lets the teacher choose a display, a window or part of the screen. A click chooses at once, so closing the window
+/// Lets the teacher choose a display, a window, an area or the camera. A click chooses at once, so closing the window
 /// keeps the choice for ⌥⌘R.
 @MainActor
 @Observable
@@ -13,6 +13,7 @@ final class TargetPickerWindow {
         case screen = "Screen"
         case window = "Window"
         case region = "Area"
+        case camera = "Camera"
         var id: Self { self }
     }
 
@@ -115,6 +116,7 @@ final class TargetPickerWindow {
             switch targets.choice {
             case .window: .window
             case .region: .region
+            case .camera: .camera
             case .display, nil: .screen
             }
         self.reason = reason
@@ -189,10 +191,11 @@ final class TargetPickerWindow {
             } catch {
                 windows = .failed
             }
+        case .camera: break
         }
     }
 
-    /// Whether what is chosen belongs to the visible tab, so that "Start Recording" never surprises.
+    /// Whether the visible tab has what would be recorded, so that "Start Recording" never surprises.
     var canStart: Bool {
         switch (tab, targets.choice) {
         case (.screen, .display(let uuid)): targets.displays.contains { $0.uuid == uuid }
@@ -201,8 +204,15 @@ final class TargetPickerWindow {
             if case .loaded(let list) = windows { list.contains { $0.id == targets.window?.id } } else { false }
         case (.region, .region):
             region.map { region in targets.displays.contains { $0.uuid == region.displayUUID } } ?? false
+        // There is only one thing to choose here, so it needs no click first.
+        case (.camera, _): services?.camera.canRecord ?? false
         default: false
         }
+    }
+
+    func chooseCamera() {
+        targets.chooseCamera()
+        reason = nil
     }
 
     func choose(_ display: RecordableDisplay) {
@@ -233,6 +243,8 @@ final class TargetPickerWindow {
     }
 
     func start() {
+        // Looking at the tab does not choose the camera.
+        if tab == .camera { chooseCamera() }
         close()
         recording?.startRecording()
     }
@@ -254,7 +266,7 @@ struct TargetPickerView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 280)
+                .frame(width: 340)
                 if let reason = picker.reason {
                     Label(reason, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
                 }
@@ -273,6 +285,7 @@ struct TargetPickerView: View {
         case .screen: screens
         case .window: windows
         case .region: region
+        case .camera: CameraTargetView(picker: picker, services: services)
         }
     }
 

@@ -88,6 +88,8 @@ public enum SavedTarget: Codable, Hashable, Sendable {
     case window
     /// `SettingsStore.lastRegion`.
     case region
+    /// The camera picture alone, full frame.
+    case camera
 }
 
 /// The region recorded last, offered again next time.

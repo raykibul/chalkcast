@@ -13,7 +13,9 @@ struct RecordedArea: Equatable {
 }
 
 extension RecordedArea {
-    init(_ target: ResolvedTarget) {
+    /// Nil for the camera, which is nowhere on the screen.
+    init?(_ target: ResolvedTarget) {
+        guard target.capture != .camera else { return nil }
         displayUUID = target.display.uuid
         frame = target.area
         let visible = target.area.intersection(target.display.visibleFrame)

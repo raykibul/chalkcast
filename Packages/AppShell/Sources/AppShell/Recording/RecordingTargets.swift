@@ -135,7 +135,7 @@ struct SampleTargetCatalog: TargetCatalog {
         case .window(let id):
             let size = sampleWindows.first { $0.id == id }?.frame.size ?? CGSize(width: 480, height: 300)
             return SamplePicture.make(width: 480, height: Int(480 * size.height / size.width), seed: Int(id % 7))
-        case .display, .region:
+        case .display, .region, .camera:
             return SamplePicture.make(width: 480, height: 300, seed: 0)
         }
     }
@@ -232,6 +232,8 @@ final class RecordingTargets {
         settings.recordingTarget = .window
     }
 
+    func chooseCamera() { settings.recordingTarget = .camera }
+
     func choose(_ region: SavedRegion) {
         settings.lastRegion = region
         settings.recordingTarget = .region
@@ -245,6 +247,7 @@ final class RecordingTargets {
         case .display(let uuid): displays.first { $0.uuid == uuid }?.name ?? "Disconnected Display"
         case .window: window.map(\.applicationName) ?? "Choose a Window"
         case .region: "Area of the Screen"
+        case .camera: "Camera Only"
         case nil: displays.count == 1 ? displays[0].name : "Choose What to Record"
         }
     }
@@ -253,6 +256,7 @@ final class RecordingTargets {
         switch choice {
         case .window: "macwindow"
         case .region: "rectangle.dashed"
+        case .camera: "person.crop.rectangle"
         case .display, nil: "display"
         }
     }
@@ -288,6 +292,10 @@ final class RecordingTargets {
                 return .needsChoice(reason: "The area you recorded last is no longer available.")
             }
             return .ready(target)
+        case .camera:
+            guard let main = displays.first else { return .needsChoice(reason: nil) }
+            // Nowhere on the screen; the countdown and notices appear on the main display.
+            return .ready(ResolvedTarget(capture: .camera, name: "Camera", area: main.frame, display: main))
         }
     }
 

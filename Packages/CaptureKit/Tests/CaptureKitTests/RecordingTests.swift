@@ -26,7 +26,7 @@ import Testing
         let size = preset.videoSize(for: script.screenSize)
         #expect(movie.size == size && recording.videoSize == size)
         #expect(movie.codec == (codec == .hevc ? .hevc : .h264))
-        #expect(movie.audioChannels == [1, 2])
+        #expect(movie.audioChannels == [2], "microphone and system sound in one track")
         #expect(abs(movie.duration - 5.3) < 0.03)
         #expect(abs(movie.videoEnd - 5.3) < 0.01)
         #expect(movie.audioEnds.allSatisfy { abs($0 - 5.3) < 0.03 })
@@ -36,7 +36,7 @@ import Testing
 
         guard FFprobe.isInstalled else { return }
         let report = try await FFprobe.report(recording.url)
-        #expect(report.streams.map(\.codecName) == [codec == .hevc ? "hevc" : "h264", "aac", "aac"])
+        #expect(report.streams.map(\.codecName) == [codec == .hevc ? "hevc" : "h264", "aac"])
         #expect(report.streams.first?.codecTagString == (codec == .hevc ? "hvc1" : "avc1"))
         #expect(report.streams.first?.width == Int(size.width) && report.streams.first?.height == Int(size.height))
         #expect(abs((Double(report.format.duration) ?? 0) - 5.3) < 0.03)
@@ -53,7 +53,8 @@ import Testing
         var script = SyntheticCaptureSource.Script()
         script.microphoneSampleRate = sampleRate
         script.microphoneChannels = channels
-        let rig = Rig(library.configuration(systemAudio: true), script: script)
+        // The tracks stay apart, to look at each.
+        let rig = Rig(library.configuration(systemAudio: true), script: script, seams: .init(remux: passthroughRemux))
         try await rig.begin(preroll: 0.537)
         await rig.advance(4.213)
         await rig.session.pause()
@@ -517,7 +518,7 @@ import Testing
                 }.value
                 try Data("too late".utf8).write(to: output)
             },
-            finishingLimit: { _ in .seconds(2) }
+            finishingLimit: { _, _ in .seconds(2) }
         )
         let rig = Rig(library.configuration(), seams: seams)
         try await rig.begin()
@@ -538,7 +539,7 @@ import Testing
     /// Out of time before the movie itself is complete: it is handed over, and completed where it is now.
     @Test func movieIsHandedOverWhileItIsFinished() async throws {
         let library = try TemporaryLibrary()
-        let rig = Rig(library.configuration(), seams: .init(finishingLimit: { _ in .zero }))
+        let rig = Rig(library.configuration(), seams: .init(finishingLimit: { _, _ in .zero }))
         try await rig.begin()
         await rig.advance(6)
         let recording = try await rig.session.stop()
@@ -654,6 +655,32 @@ import Testing
         #expect(try await stopping.value.url.pathExtension == "mp4")
         #expect(flock(file, LOCK_EX | LOCK_NB) == 0)
         #expect(library.locks.isEmpty)
+    }
+
+    @Test func abandonedConversionsAreRemovedAtLaunch() async throws {
+        let library = try TemporaryLibrary()
+        let rig = Rig(library.configuration())
+        try await rig.begin()
+        await rig.advance(2)
+        let running = try #require(library.inProgress.first)
+        let folder = RecordingFiles.inProgressFolder(in: library.url)
+        func add(_ name: String) throws -> String {
+            try Data("part".utf8).write(to: folder.appending(path: name))
+            return name
+        }
+        // Belongs to the recording that is running.
+        let claimed = try add((running as NSString).deletingPathExtension + ".0123ABCD.remux.mp4")
+        let recoverable = try add("Interrupted.mov")
+        let others = [try add("Interrupted.mp4"), try add("Interrupted.remux.mp4"), try add("A.notahexa.remux.mp4")]
+        _ = try add("Interrupted.0123ABCD.remux.mp4")
+        _ = try add("Published already 2.89ABCDEF.remux.mp4")
+
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url) == 2)
+        #expect(Set(library.inProgress) == Set([running, claimed, recoverable] + others))
+        #expect(library.locks.count == 1)
+        _ = try await rig.session.stop()
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url) == 0)
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url.appending(path: "gone")) == 0)
     }
 
     @Test func runningRecordingsAndJunkAreLeftAlone() async throws {

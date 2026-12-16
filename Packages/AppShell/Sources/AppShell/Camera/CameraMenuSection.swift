@@ -11,6 +11,7 @@ struct CameraMenuSection: View {
         if let status = camera.statusDescription { Text(status) }
         Button(camera.isOn ? "Hide Camera" : "Show Camera", systemImage: "person.crop.circle", action: camera.toggle)
             .keyboardShortcut(services.hotkeys.keyboardShortcut(for: .toggleCamera))
+            .disabled(camera.isFullFrame)
         Menu("Camera Options", systemImage: "slider.horizontal.3") {
             CameraPicker(camera: camera, settings: services.settings)
             MirrorToggle(settings: services.settings)

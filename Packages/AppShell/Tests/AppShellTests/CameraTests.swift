@@ -9,7 +9,7 @@ import Testing
 @testable import AppShell
 
 /// A camera that is unplugged and plugged back in by the test.
-private final class FakeCamera: CameraFrameSource {
+final class FakeCamera: CameraFrameSource {
     typealias EventHandler = @Sendable (CameraSourceEvent) -> Void
 
     let id: String?
@@ -17,7 +17,7 @@ private final class FakeCamera: CameraFrameSource {
     /// Sent before `start` returns.
     let earlyEvent: CameraSourceEvent?
     private let handler = Mutex<EventHandler?>(nil)
-    private let pictures = SyntheticFrameSource(content: .emptyRoom, width: 160, height: 90)
+    private let pictures = SyntheticFrameSource(content: .emptyRoom, width: 320, height: 180)
 
     init(id: String?, error: CameraSourceError?, earlyEvent: CameraSourceEvent?) {
         self.id = id
@@ -50,7 +50,7 @@ private final class FakeCamera: CameraFrameSource {
 }
 
 /// The cameras of a Mac that does not exist.
-private final class FakeHardware: Sendable {
+final class FakeHardware: Sendable {
     struct State {
         var cameras = [
             CameraDevice(id: "built-in", name: "Built-in", kind: .builtIn),
@@ -98,8 +98,9 @@ private final class FakeHardware: Sendable {
 }
 
 @MainActor
-private final class FakePermissions: PermissionProvider {
+final class FakePermissions: PermissionProvider {
     var camera: SystemAuthorization
+    var microphone = SystemAuthorization.notDetermined
     var answer: SystemAuthorization = .granted
     private(set) var requests: [Permission] = []
     private(set) var openedSettings: [Permission] = []
@@ -107,7 +108,11 @@ private final class FakePermissions: PermissionProvider {
     init(camera: SystemAuthorization) { self.camera = camera }
 
     func authorization(for permission: Permission) -> SystemAuthorization {
-        permission == .camera ? camera : .notDetermined
+        switch permission {
+        case .camera: camera
+        case .microphone: microphone
+        case .screenRecording: .notDetermined
+        }
     }
     func requestAccess(to permission: Permission) async {
         requests.append(permission)
@@ -118,7 +123,7 @@ private final class FakePermissions: PermissionProvider {
 
 /// The camera feature in a sandbox, with fake cameras and displays, and windows that stay off the screen.
 @MainActor
-private final class Fixture {
+final class CameraFixture {
     static let laptop = BubbleDisplay(
         uuid: "laptop",
         screen: .init(
@@ -199,7 +204,7 @@ private final class Fixture {
 @MainActor
 @Suite struct CameraCoordinatorTests {
     @Test func theShortcutTurnsTheCameraOnAndReallyOff() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         #expect(fixture.hardware.runningCount == 0)
         fixture.services.hotkeys.trigger(.toggleCamera)
@@ -212,8 +217,65 @@ private final class Fixture {
         #expect(await eventually { fixture.hardware.runningCount == 0 && fixture.camera.status == .off })
     }
 
+    @Test func theBubbleHidesWhileTheWholePictureIsUsed() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        await fixture.show()
+
+        let first = fixture.camera.beginFullFrame()
+        #expect(!fixture.bubble.isShown)
+        fixture.camera.toggle()
+        #expect(fixture.camera.isOn, "nobody could see what the shortcut does")
+        // The next one can begin before the last one has ended.
+        let second = fixture.camera.beginFullFrame()
+        fixture.camera.endFullFrame(first)
+        fixture.camera.endFullFrame(first)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(fixture.camera.isFullFrame && !fixture.bubble.isShown)
+
+        fixture.camera.endFullFrame(second)
+        #expect(await eventually { fixture.bubble.isShown })
+        #expect(fixture.hardware.runningCount == 1)
+    }
+
+    /// Without a camera, because the effects of several running at once can crash Vision.
+    @Test func aRemovedBackgroundIsReplacedInTheWholePicture() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        fixture.hardware.connect([])
+        fixture.settings.backgroundReplacement = .color(SettingsColor(red: 1, green: 0, blue: 0))
+        fixture.settings.backgroundMode = .remove
+        #expect(await eventually { fixture.camera.pipeline.effect == .remove })
+        let user = fixture.camera.beginFullFrame()
+        #expect(fixture.camera.pipeline.effect == .replace(.color(red: 1, green: 0, blue: 0)))
+        fixture.settings.backgroundMode = .blur
+        #expect(await eventually { if case .blur = fixture.camera.pipeline.effect { true } else { false } })
+        fixture.settings.backgroundMode = .remove
+        fixture.camera.endFullFrame(user)
+        #expect(await eventually { fixture.camera.pipeline.effect == .remove })
+    }
+
+    @Test func theWholePictureNeedsNoBubble() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        let failures = Mutex(0)
+        let user = fixture.camera.beginFullFrame { failures.withLock { $0 += 1 } }
+        #expect(await eventually { fixture.camera.status == .running && fixture.hardware.runningCount == 1 })
+        #expect(!fixture.bubble.isShown && !fixture.camera.isOn)
+        fixture.hardware.current?.send(.failed)
+        #expect(await eventually { fixture.camera.status == .failed })
+        #expect(failures.withLock { $0 } == 1)
+        fixture.camera.endFullFrame(user)
+        #expect(await eventually { fixture.hardware.runningCount == 0 })
+
+        let next = fixture.camera.beginFullFrame()
+        #expect(await eventually { fixture.camera.status == .running })
+        fixture.camera.endFullFrame(next)
+        #expect(await eventually { fixture.camera.status == .off && fixture.hardware.runningCount == 0 })
+    }
+
     @Test func quickTogglingEndsInTheLastState() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         for _ in 0..<7 {
             fixture.camera.toggle()
@@ -226,7 +288,7 @@ private final class Fixture {
     }
 
     @Test func unpluggingHidesTheBubbleUntilTheCameraIsBack() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.hardware.current?.send(.disconnected)
@@ -246,7 +308,7 @@ private final class Fixture {
     }
 
     @Test func aFailingCameraIsSwitchedOffAndCanBeRetried() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.hardware.current?.send(.failed)
@@ -257,7 +319,7 @@ private final class Fixture {
     }
 
     @Test func startsWithTheFirstCameraThatAppears() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let usb = CameraDevice(id: "usb", name: "USB", kind: .external)
         fixture.hardware.connect([])
@@ -269,7 +331,7 @@ private final class Fixture {
     }
 
     @Test func switchesCamerasLiveAndFallsBackWhenTheChosenOneIsMissing() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         fixture.settings.cameraID = "left at school"
         await fixture.show()
@@ -280,7 +342,7 @@ private final class Fixture {
     }
 
     @Test func theChosenCameraReplacesItsSubstituteWhenItIsConnected() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let (builtIn, usb) = (
             CameraDevice(id: "built-in", name: "Built-in", kind: .builtIn),
@@ -303,7 +365,7 @@ private final class Fixture {
     }
 
     @Test func aFailureWhileStartingIsNoticed() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         fixture.hardware.state.withLock { $0.earlyEvent = .failed }
         fixture.camera.turnOn()
@@ -313,7 +375,7 @@ private final class Fixture {
     }
 
     @Test func aFailureStaysVisibleUntilTheNextAttempt() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.hardware.current?.send(.failed)
@@ -327,7 +389,7 @@ private final class Fixture {
     // MARK: Sleep and screen lock
 
     @Test func lockingTheScreenTurnsTheCameraOffUntilItIsUnlocked() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.session.post(name: .init("com.apple.screenIsLocked"), object: nil)
@@ -339,7 +401,7 @@ private final class Fixture {
     }
 
     @Test func afterSleepTheCameraWaitsForTheScreenToBeUnlocked() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
@@ -354,7 +416,7 @@ private final class Fixture {
     }
 
     @Test func aBubbleThatWasOffStaysOffAfterSleep() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         fixture.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         fixture.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
@@ -366,7 +428,7 @@ private final class Fixture {
     }
 
     @Test func systemPortraitIsReported() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         fixture.settings.backgroundMode = .blur
         await fixture.show()
@@ -379,7 +441,7 @@ private final class Fixture {
     // MARK: Permission
 
     @Test func explainsThenAsksThenShowsTheBubble() async throws {
-        let fixture = try Fixture(permission: .notDetermined)
+        let fixture = try CameraFixture(permission: .notDetermined)
         defer { fixture.finish() }
         fixture.services.state.setAnnotationMode(.draw)
         fixture.camera.turnOn()
@@ -395,7 +457,7 @@ private final class Fixture {
     }
 
     @Test func afterARefusalSwitchingItOnInSystemSettingsIsEnough() async throws {
-        let fixture = try Fixture(permission: .notDetermined)
+        let fixture = try CameraFixture(permission: .notDetermined)
         defer { fixture.finish() }
         fixture.permissions.answer = .denied
         fixture.camera.turnOn()
@@ -406,7 +468,7 @@ private final class Fixture {
     }
 
     @Test func permissionThatWasTakenAwayIsExplained() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         fixture.hardware.state.withLock { $0.error = .notAuthorized }
         fixture.camera.turnOn()
@@ -418,7 +480,7 @@ private final class Fixture {
     }
 
     @Test func aPreviewNeverOpensACameraWithoutPermission() async throws {
-        let fixture = try Fixture(permission: .denied)
+        let fixture = try CameraFixture(permission: .denied)
         defer { fixture.finish() }
         let preview = NSObject()
         fixture.camera.addPreview(preview)
@@ -434,7 +496,7 @@ private final class Fixture {
     // MARK: Preview and settings
 
     @Test func thePreviewAloneRunsTheCameraWithoutABubble() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let preview = NSObject()
         fixture.camera.addPreview(preview)
@@ -448,7 +510,7 @@ private final class Fixture {
     }
 
     @Test func thePreviewDoesNotKeepTheLastPictureWithoutACamera() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let preview = LivePictureView(camera: fixture.camera)
         preview.frame = CGRect(x: 0, y: 0, width: 160, height: 90)
@@ -466,7 +528,7 @@ private final class Fixture {
     }
 
     @Test func effectsFollowTheSettings() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let (settings, pipeline) = (fixture.settings, fixture.camera.pipeline)
         #expect(pipeline.effect == .none && !pipeline.isMirrored)
@@ -484,7 +546,7 @@ private final class Fixture {
     }
 
     @Test func theOwnPictureIsCopiedAndAMissingOneNeverShowsTheRoom() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         let original = fixture.folder.appending(path: "holiday.png")
         let image = try #require(BuiltInBackground.sunnyWall.makeImage(width: 3000, height: 1500))
@@ -527,7 +589,7 @@ private final class Fixture {
         camera = CameraCoordinator(
             services: services,
             system: hardware.system(needsPermission: true),
-            displays: { [Fixture.laptop] },
+            displays: { [CameraFixture.laptop] },
             sleepWatcher: SleepWatcher(workspace: NotificationCenter(), session: NotificationCenter()) { false },
             orderFront: { _ in }
         )
@@ -588,7 +650,7 @@ private final class Fixture {
 @MainActor
 @Suite struct BubbleWindowTests {
     @Test func aDraggedBubbleSnapsAndComesBackWhereItWas() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         #expect(fixture.bubble.panel.frame == CGRect(x: 1440 - 24 - 220, y: 24, width: 220, height: 220))
@@ -608,7 +670,7 @@ private final class Fixture {
     }
 
     @Test func theEdgeResizesAndASizeFromTheSettingsWinsAgain() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         let start = fixture.bubble.panel.frame
@@ -624,7 +686,7 @@ private final class Fixture {
 
     /// Settings are followed one turn later. The Dock or a display may change, or the bubble come back, before that.
     @Test func aSizeChosenRightBeforeTheDisplaysChangeIsNotLost() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.bubble.move(to: .topLeft)
@@ -641,9 +703,9 @@ private final class Fixture {
     }
 
     @Test func theBubbleStaysInTheRecordedAreaAndGoesBack() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
-        fixture.displays = [Fixture.laptop, Fixture.projector]
+        fixture.displays = [CameraFixture.laptop, CameraFixture.projector]
         await fixture.show()
         fixture.bubble.move(to: .topLeft)
         fixture.settings.sizeChoice = .small
@@ -674,11 +736,11 @@ private final class Fixture {
     }
 
     @Test func everyDisplayRemembersItsOwnSizeAndPlace() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.bubble.move(to: .topRight)
-        fixture.displays.append(Fixture.projector)
+        fixture.displays.append(CameraFixture.projector)
         fixture.settings.sizeChoice = .large
         #expect(await eventually { fixture.bubble.panel.frame.height == 320 })
         await fixture.drag(by: CGSize(width: -1600, height: -200))
@@ -687,18 +749,18 @@ private final class Fixture {
         fixture.settings.sizeChoice = .small
         #expect(await eventually { fixture.bubble.panel.frame.height == 140 })
 
-        fixture.displays = [Fixture.laptop]
+        fixture.displays = [CameraFixture.laptop]
         fixture.changeDisplays()
         #expect(fixture.bubble.panel.frame == CGRect(x: 1440 - 24 - 320, y: 870 - 24 - 320, width: 320, height: 320))
         #expect(fixture.settings.sizeChoice == .large)
 
-        fixture.displays = [Fixture.laptop, Fixture.projector]
+        fixture.displays = [CameraFixture.laptop, CameraFixture.projector]
         fixture.changeDisplays()
         #expect(fixture.bubble.panel.frame.maxX < 0 && fixture.bubble.panel.frame.height == 140)
     }
 
     @Test func aSizeChosenWhileHiddenIsUsed() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         fixture.bubble.move(to: .topLeft)
@@ -710,7 +772,7 @@ private final class Fixture {
     }
 
     @Test func theMouseOnlyReachesThePicture() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         let (bubble, panel) = (fixture.bubble, fixture.bubble.panel)
@@ -727,7 +789,7 @@ private final class Fixture {
     }
 
     @Test func aPenStrokeAcrossTheEdgeShowsNoOutline() async throws {
-        let fixture = try Fixture()
+        let fixture = try CameraFixture()
         defer { fixture.finish() }
         await fixture.show()
         let bubble = fixture.bubble

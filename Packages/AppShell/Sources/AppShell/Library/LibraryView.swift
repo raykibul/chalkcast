@@ -9,7 +9,7 @@ struct LibraryView: View {
     @State private var selection: Set<UUID> = []
     @FocusState private var isSearching: Bool
 
-    private var sort: LibrarySort { library.services.settings.value(\.librarySort, default: .newestFirst) }
+    private var sort: LibrarySort { library.settings.value(\.librarySort, default: .newestFirst) }
 
     private var recordings: [RecordingSummary] {
         library.store?.items(matching: search, sortedBy: sort).map(RecordingSummary.init) ?? []
@@ -82,7 +82,7 @@ struct LibraryView: View {
                     selection: Binding {
                         sort
                     } set: {
-                        library.services.settings.librarySort = $0.rawValue
+                        library.settings.librarySort = $0.rawValue
                     }
                 ) {
                     Text("Newest First").tag(LibrarySort.newestFirst)

@@ -55,16 +55,16 @@ final class CanvasLayerView: NSView         // hosts the CAMetalLayer, owns the 
 ```swift
 enum QualityPreset: String, CaseIterable { case small, standard, smooth, native }
 enum VideoCodec: String, CaseIterable { case hevc, h264 }
-enum CaptureTarget: Sendable { case display(CGDirectDisplayID), window(CGWindowID), region(CGDirectDisplayID, CGRect) }
+enum CaptureTarget: Sendable { case display(CGDirectDisplayID), window(CGWindowID), region(CGDirectDisplayID, CGRect), camera }   // camera needs a source of the app
 struct RecordingConfiguration: Sendable     // target, preset, codec, mic on/off, mic device id?, system audio, cursor, excluded window ids, output folder, title
-protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream); tests: SyntheticCaptureSource
+protocol CaptureSource: Sendable            // real: ScreenCaptureSource (SCStream), MicrophoneCaptureSource (sound only); tests: SyntheticCaptureSource
 actor RecordingSession {
     init(configuration: RecordingConfiguration, source: any CaptureSource)
     nonisolated var events: AsyncStream<RecordingEvent> { get }   // level, duration, warning, window(WindowPlace), finishing(error), stopped(error)
     func prepare() async throws             // stream runs, frames dropped
     func beginWriting() async throws
     func pause() async; func resume() async
-    func stop() async throws -> FinishedRecording
+    func stop() async throws -> FinishedRecording   // MP4, microphone and system sound mixed into one track
     func cancel() async
     func updateVisibleWindows(_: [CGWindowID]) async throws   // the app's own windows in the video; all its others stay out
     func useMicrophone(_ id: String?) async throws   // another microphone, nil = system default; needs a microphone track
@@ -78,7 +78,7 @@ enum MicrophoneLevels                       // live(of:) turns the microphone on
 struct WindowPlace                          // where the recorded window is, and whether it can be seen
 // A window is recorded from the picture of its display, with a filter for it and the visible windows only. The stream
 // follows it; the video keeps its size. Hidden: the last picture stays. Closed: stopped(.targetUnavailable).
-enum RecordingRecovery                      // list and recover .inprogress/ files
+enum RecordingRecovery                      // list and recover .inprogress/ files; removeLeftovers(in:) at launch
 enum Screenshotter
 ```
 
@@ -129,10 +129,12 @@ Shared pieces that every feature in `AppShell` uses:
 - `AppServices.updates`: `isAvailable`, `checkForUpdates()` and `aboutWindow`. Sparkle is linked only to the app target, which hands it over as an `AppUpdater` (`App/main.swift`). Without a feed and in a sandbox there is no updater and no menu item; while recording it does nothing.
 - Recordings and screenshots leave out every window of Chalkcast, also menus, tooltips and whatever opens later. Windows that viewers should see have to be listed: call `AppServices.recordedWindows.add(_:)` as soon as the window exists, also while recording. They are the drawing overlay, the whiteboard, the camera bubble and the click rings. A window leaves the list when it closes, so add it again after `close()`.
 - `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
-- `RecordingCoordinator.recordedArea` is what viewers see, from the start of a recording to its end. It is handed to `BubbleWindowController.stay(in:)` and `AnnotationCoordinator.setRecordedArea(_:)`, which keep the bubble inside it and open the whiteboard there. Afterwards `AnnotationCoordinator.putAway()` hides drawings and board without deleting anything.
+- `RecordingCoordinator.recordedArea` is what viewers see, from the start of a recording to its end, and nil for a recording of the camera: the bubble is hidden then, and the whiteboard opens where the pointer is. It is handed to `BubbleWindowController.stay(in:)` and `AnnotationCoordinator.setRecordedArea(_:)`, which keep the bubble inside it and open the whiteboard there. Afterwards `AnnotationCoordinator.putAway()` hides drawings and board without deleting anything.
 - While a review window is open the camera is off: `CameraCoordinator.stepAside()` and `comeBack()`.
 - The bottom 64 points of a display (`ControlBarController.reservedHeight`) belong to the control bar; the bubble's bottom corners are above them.
 - Never write a shortcut into a text. Use `HotkeyManager.shortcutDescription(for:)`. If macOS uses it as well, `alternativeDescription(for:)` and `useAlternative(for:)` offer another one.
+- With the target `.camera`, `CameraCaptureSource` records `CameraPipeline` frames and `MicrophoneCaptureSource`, both on the Mac's host clock. Whoever needs the whole camera picture calls `CameraCoordinator.beginFullFrame()` and later `endFullFrame(_:)`: the camera runs, the bubble hides, and a removed background is replaced.
+- A coordinator must not hold `unowned` services in work that can outlive them, such as tasks and windows. Keep the objects that the work needs, and `weak` services for the rest.
 - `OnboardingController.ask(for:)` is the one way to ask macOS for a permission; call it only when a button was pressed. `quitAndReopen()` saves a running recording and keeps the launch options.
 - In a sandbox nothing is granted until `PermissionsManager.request(_:)` is called, which then grants without asking macOS. Only with `--real-screen` is the status of screen recording the real one.
 - `AppServices.camera`: `toggle()`, `isOn`, `status`, and `pipeline` for other consumers of the camera picture. In a sandbox, setting `cameraID` to `"photo"` shows a photo of a person, which the background effects need.

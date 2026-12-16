@@ -12,6 +12,10 @@ enum RecordingProblem: Equatable, Identifiable {
     case windowHidden
     case cameraNotInVideo
     case microphoneNotChanged
+    /// The capture could not be told about a window that viewers should see.
+    case windowMissing
+    /// Only for recordings of the camera.
+    case cameraLost
 
     var id: String {
         switch self {
@@ -23,6 +27,8 @@ enum RecordingProblem: Equatable, Identifiable {
         case .windowHidden: "window hidden"
         case .cameraNotInVideo: "camera not in video"
         case .microphoneNotChanged: "microphone not changed"
+        case .windowMissing: "window missing"
+        case .cameraLost: "camera lost"
         }
     }
 
@@ -84,6 +90,18 @@ enum RecordingProblem: Equatable, Identifiable {
                 "mic.badge.xmark",
                 "The microphone could not be changed",
                 "This recording goes on with the one it started with. The next one uses your new choice."
+            )
+        case .windowMissing:
+            make(
+                "eye.slash",
+                "A window may be missing from the video",
+                "Viewers may not see the camera, drawings or whiteboard you opened last. Chalkcast keeps trying to add it."
+            )
+        case .cameraLost:
+            make(
+                "video.slash.fill",
+                "Your camera is off or disconnected",
+                "The video shows its last picture, and your voice is still recorded. The picture returns with the camera."
             )
         }
     }

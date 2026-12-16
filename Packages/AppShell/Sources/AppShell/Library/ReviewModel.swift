@@ -62,7 +62,7 @@ final class ReviewModel {
         self.library = library
         trim = TrimSelection(duration: recording.duration)
         // Test runs stay silent.
-        player.isMuted = library.services.configuration.sandboxFolder != nil
+        player.isMuted = library.configuration.sandboxFolder != nil
         player.actionAtItemEnd = .pause
         observePlayer()
         load(recording)

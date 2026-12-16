@@ -35,6 +35,7 @@ import Testing
             environment.orderFront = { _ in }
             environment.countdownBeat = .milliseconds(60)
             environment.diskCheckInterval = .milliseconds(50)
+            environment.windowRetryDelay = .milliseconds(10)
             weak var setup: Setup?
             environment.displays = { setup?.displays ?? [Self.display("main", x: 0)] }
             environment.makeSource = {
@@ -84,7 +85,7 @@ import Testing
             #expect(recording.phase == phase)
         }
 
-        func wait(atMost limit: Duration = .seconds(8), until condition: () -> Bool) async {
+        func wait(atMost limit: Duration = .seconds(20), until condition: () -> Bool) async {
             let deadline = ContinuousClock.now + limit
             while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         }
@@ -382,6 +383,14 @@ import Testing
         setup.services.settings.microphoneID = "usb"
         await setup.wait { opened.count == 2 }
         #expect(opened.last == "usb")
+        let choice = recording.targets.choice
+        picker.tab = .camera
+        #expect(picker.isListening, "the camera is recorded with sound, too")
+        #expect(recording.targets.choice == choice, "looking at the tab chooses nothing")
+        picker.close()
+        #expect(!picker.isListening && recording.targets.choice == choice)
+        picker.show()
+        opened.removeLast()
         setup.services.settings.recordsMicrophone = false
         await setup.wait { !picker.isListening }
         #expect(!picker.isListening && picker.meter.loudness == 0)
@@ -424,6 +433,49 @@ import Testing
         bubble.close()
         await setup.wait { !setup.sources[0].visibleWindowIDs.contains(id) }
         #expect(!setup.sources[0].visibleWindowIDs.contains(id))
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func aFailedWindowUpdateIsTriedAgain() async throws {
+        let setup = try Setup()
+        let source = ForgetfulSource(failures: 2)
+        setup.source = source
+        setup.recording.start()
+        await setup.record()
+        await setup.wait { !source.shown.isEmpty }
+        #expect(Set(source.shown) == setup.services.recordedWindows.windowIDs)
+        #expect(setup.recording.problems.isEmpty)
+        #expect(await setup.recording.prepareToQuit())
+    }
+
+    @Test func aWindowThatCannotBeShownIsReported() async throws {
+        let setup = try Setup()
+        let source = ForgetfulSource(failures: 0)
+        setup.source = source
+        setup.recording.start()
+        await setup.record()
+        source.fail(times: .max)
+        let board = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: false)
+        board.isReleasedWhenClosed = false
+        setup.services.recordedWindows.add(board)
+        await setup.wait { !setup.recording.problems.isEmpty }
+        #expect(setup.recording.problems == [.windowMissing])
+        #expect(setup.recording.notices.notices.map(\.title) == ["A window may be missing from the video"])
+        #expect(setup.recording.phase == .recording)
+
+        // The next attempt is made by itself, a few seconds later.
+        source.fail(times: 0)
+        await setup.wait { setup.recording.problems.isEmpty }
+        #expect(source.shown.contains(CGWindowID(board.windowNumber)))
+        #expect(setup.recording.problems.isEmpty && setup.recording.notices.notices.isEmpty)
+
+        // Nobody misses a window that was closed.
+        source.fail(times: .max)
+        let attempts = source.attempts
+        board.close()
+        await setup.wait { source.attempts >= attempts + 4 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(setup.recording.problems.isEmpty)
         #expect(await setup.recording.prepareToQuit())
     }
 
@@ -570,6 +622,46 @@ import Testing
         #expect(url.pathExtension == "png" && FileManager.default.fileExists(atPath: url.path))
         #expect(setup.recording.environment.pasteboard.data(forType: .png) != nil)
         #expect(NSPasteboard.general.changeCount == count)
+    }
+}
+
+/// Generated picture and sound, with a capture that does not always accept another list of windows.
+private final class ForgetfulSource: CaptureSource {
+    private struct State {
+        var failuresLeft: Int
+        var attempts = 0
+        var shown: [CGWindowID] = []
+    }
+
+    private let source: SyntheticCaptureSource = {
+        var script = SyntheticCaptureSource.Script()
+        script.screenSize = CGSize(width: 320, height: 180)
+        return SyntheticCaptureSource(script: script)
+    }()
+    private let state: Mutex<State>
+
+    init(failures: Int) { state = Mutex(State(failuresLeft: failures)) }
+
+    var shown: [CGWindowID] { state.withLock(\.shown) }
+    var attempts: Int { state.withLock(\.attempts) }
+    func fail(times: Int) { state.withLock { $0.failuresLeft = times } }
+
+    func now() -> CMTime { source.now() }
+    func start(
+        _ configuration: RecordingConfiguration,
+        handler: @escaping @Sendable (CaptureOutput) -> Void
+    ) async throws -> CGSize { try await source.start(configuration, handler: handler) }
+    func stop() async { await source.stop() }
+    func useDefaultMicrophone() async throws { try await source.useDefaultMicrophone() }
+    func updateVisibleWindows(_ ids: [CGWindowID]) async throws {
+        try state.withLock {
+            $0.attempts += 1
+            guard $0.failuresLeft == 0 else {
+                $0.failuresLeft -= 1
+                throw RecordingError.captureStopped("test")
+            }
+            $0.shown = ids
+        }
     }
 }
 

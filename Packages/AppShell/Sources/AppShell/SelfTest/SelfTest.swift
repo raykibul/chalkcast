@@ -48,7 +48,8 @@ final class SelfTest {
     }
 
     /// Saves pictures of a view in light and dark mode. Metal and video layers stay empty; render those yourself.
-    func snapshot(_ view: NSView, as name: String) async {
+    /// Sheets get an `isOpaque` background: macOS draws theirs outside of the view, which leaves white text on nothing.
+    func snapshot(_ view: NSView, as name: String, isOpaque: Bool = false) async {
         let host: any NSAppearanceCustomization = view.window ?? view
         let original = host.appearance
         defer { host.appearance = original }
@@ -58,7 +59,8 @@ final class SelfTest {
             view.layoutSubtreeIfNeeded()
             let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)
             if let bitmap { view.cacheDisplay(in: view.bounds, to: bitmap) }
-            save(bitmap?.cgImage, as: "\(name)-\(suffix)")
+            let image = bitmap?.cgImage
+            save(isOpaque ? image.flatMap { $0.onWindowBackground(in: appearance) } : image, as: "\(name)-\(suffix)")
         }
     }
 
@@ -71,6 +73,31 @@ final class SelfTest {
         window.setContentSize(host.fittingSize)
         await snapshot(host, as: name)
         window.close()
+    }
+}
+
+extension CGImage {
+    /// On the color that windows have in this appearance.
+    @MainActor
+    func onWindowBackground(in name: NSAppearance.Name) -> CGImage? {
+        guard
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+            context.setFillColor(NSColor.windowBackgroundColor.cgColor)
+        }
+        context.fill(frame)
+        context.draw(self, in: frame)
+        return context.makeImage()
     }
 }
 

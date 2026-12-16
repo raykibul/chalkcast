@@ -10,7 +10,7 @@ extension AnnotationCoordinator {
         NSApp.deactivate()
         await test.check("another app is in front") { !isInFront && !NSApp.isActive }
         test.check("no overlay before drawing", surfaces.values.allSatisfy { $0.panel == nil })
-        services.hotkeys.trigger(.toggleDraw)
+        hotkeys.trigger(.toggleDraw)
         guard let (panel, controller) = keyOverlay else {
             test.check("an overlay takes the keyboard", false)
             return
@@ -63,7 +63,7 @@ extension AnnotationCoordinator {
     // MARK: Tools
 
     private func drawWithEveryTool(_ test: SelfTest, _ panel: CanvasPanel, _ controller: ToolController) async {
-        let settings = services.settings
+        let settings = settings
         let top = panel.frame.height - 200
         var figures: [Figure] { controller.document.canvas.figures }
 
@@ -146,20 +146,20 @@ extension AnnotationCoordinator {
 
     private func testModes(_ test: SelfTest, _ panel: CanvasPanel, _ controller: ToolController) async {
         let drawings = controller.document.canvas
-        services.hotkeys.trigger(.toggleDraw)
+        hotkeys.trigger(.toggleDraw)
         test.check("pointer mode keeps the drawings on screen", mode == .pointer && panel.isVisible)
         test.check("pointer mode lets clicks through", panel.ignoresMouseEvents)
         await test.check("pointer mode gives the keyboard back") { NSApp.keyWindow == nil && !NSApp.isActive }
         await test.screenshot(as: "screen-pointer", of: panel.screen)
 
-        services.hotkeys.trigger(.toggleDraw)
+        hotkeys.trigger(.toggleDraw)
         await test.check("drawing takes the keyboard again") { keyOverlay != nil }
         keyOverlay.map { test.key("\u{1b}", code: 53, in: $0.0) }
         test.check("Esc hides the overlay", mode == .idle && !panel.isVisible)
         await test.check("no window keeps the keyboard") { NSApp.keyWindow == nil && !NSApp.isActive }
         test.check("the drawings are kept", controller.document.canvas == drawings)
 
-        services.hotkeys.trigger(.clearDrawings)
+        hotkeys.trigger(.clearDrawings)
         test.check("the clear shortcut clears", controller.document.canvas.figures.isEmpty)
         undo()
         test.check("clearing can be undone", controller.document.canvas == drawings)
@@ -168,13 +168,13 @@ extension AnnotationCoordinator {
         NSApp.hide(nil)
         await test.check("hiding the app ends draw mode") { NSApp.isHidden && mode == .pointer }
         await test.check("and takes the overlay away") { !panel.isVisible }
-        services.hotkeys.trigger(.toggleDraw)
+        hotkeys.trigger(.toggleDraw)
         await test.check("the next shortcut draws again") { mode == .draw && !NSApp.isHidden && panel.isVisible }
         await test.check("with the keyboard") { keyOverlay != nil }
 
         testClearingAnotherDisplay(test)
         setMode(.idle)
-        services.state.setAnnotationMode(.pointer)
+        state.setAnnotationMode(.pointer)
         await test.check("the windows follow the app state") { panel.isVisible }
     }
 
@@ -223,8 +223,8 @@ extension AnnotationCoordinator {
     // MARK: Whiteboard
 
     private func testWhiteboard(_ test: SelfTest) async {
-        let settings = services.settings
-        services.hotkeys.trigger(.toggleWhiteboard)
+        let settings = settings
+        hotkeys.trigger(.toggleWhiteboard)
         guard let panel = whiteboard.panel, let board = whiteboard.document else {
             test.check("the whiteboard opens", false)
             return
@@ -281,7 +281,7 @@ extension AnnotationCoordinator {
         settings.whiteboardIsWindowed = false
 
         _ = await prepareToQuit()
-        let file = services.configuration.applicationSupportFolder.appending(path: "Whiteboard.json")
+        let file = configuration.applicationSupportFolder.appending(path: "Whiteboard.json")
         let saved = (try? Data(contentsOf: file)).flatMap { try? WhiteboardDocument(jsonData: $0) }
         test.check("both pages are saved", saved?.pages.map(\.canvas) == board.pages.map(\.canvas))
         test.check(

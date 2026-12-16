@@ -24,7 +24,12 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     @ObservationIgnored private(set) var surfaces: [String: Surface] = [:]
     @ObservationIgnored private var displays: [Display] = []
-    @ObservationIgnored unowned let services: AppServices
+    // Its own share of what it needs, because windows and unfinished work can outlive the services.
+    @ObservationIgnored let configuration: LaunchConfiguration
+    @ObservationIgnored let settings: SettingsStore
+    @ObservationIgnored let state: AppState
+    @ObservationIgnored let hotkeys: HotkeyManager
+    @ObservationIgnored let recordedWindows: RecordedWindows
     @ObservationIgnored private let store: WhiteboardStore
     @ObservationIgnored private let sync: ToolSync
     @ObservationIgnored private let colorPicker: CustomColorPicker
@@ -36,15 +41,19 @@ final class AnnotationCoordinator: FeatureCoordinator {
     private var clearedDisplays: ClearedDisplays?
 
     init(services: AppServices) {
-        self.services = services
+        configuration = services.configuration
+        settings = services.settings
+        state = services.state
+        hotkeys = services.hotkeys
+        recordedWindows = services.recordedWindows
         store = WhiteboardStore(folder: services.configuration.applicationSupportFolder)
         whiteboard = WhiteboardController(settings: services.settings, store: store)
         sync = ToolSync(settings: services.settings)
         colorPicker = CustomColorPicker()
     }
 
-    var mode: AnnotationMode { services.state.annotationMode }
-    var tool: Tool { services.settings.value(\.currentTool, default: .pen) }
+    var mode: AnnotationMode { state.annotationMode }
+    var tool: Tool { settings.value(\.currentTool, default: .pen) }
 
     func start() {
         sync.add(whiteboard.controller)
@@ -81,9 +90,9 @@ final class AnnotationCoordinator: FeatureCoordinator {
             $0.applyMode()
         }
         observeChanges(of: self) { if $0.tool.isShape { $0.lastShape = $0.tool } }
-        services.hotkeys.setHandler(for: .toggleDraw) { [weak self] in self?.toggleDrawPointer() }
-        services.hotkeys.setHandler(for: .toggleWhiteboard) { [weak self] in self?.toggleWhiteboard() }
-        services.hotkeys.setHandler(for: .clearDrawings) { [weak self] in self?.clear() }
+        hotkeys.setHandler(for: .toggleDraw) { [weak self] in self?.toggleDrawPointer() }
+        hotkeys.setHandler(for: .toggleWhiteboard) { [weak self] in self?.toggleWhiteboard() }
+        hotkeys.setHandler(for: .clearDrawings) { [weak self] in self?.clear() }
     }
 
     func prepareToQuit() async -> Bool {
@@ -107,7 +116,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     func setMode(_ mode: AnnotationMode) {
         if mode == .draw { unhideApp() }
-        services.state.setAnnotationMode(mode)
+        state.setAnnotationMode(mode)
         applyMode()
     }
 
@@ -240,7 +249,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         panel.contentView = canvas
         panel.makeFirstResponder(canvas)
         surface.panel = panel
-        services.recordedWindows.add(panel)
+        recordedWindows.add(panel)
         return panel
     }
 
@@ -320,7 +329,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     /// Picks a tool to draw with right away. A whiteboard window can be drawn on in every mode, so then the mode stays.
     func pick(_ tool: Tool) {
-        services.settings.currentTool = tool.rawValue
+        settings.currentTool = tool.rawValue
         sync.sync()
         let drawsOnWindow = whiteboard.style == .window && activeController === whiteboard.controller
         if mode != .draw, !drawsOnWindow { setMode(.draw) }
@@ -328,24 +337,24 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     /// Also recolors the selection or the text being typed.
     func pick(_ color: ColorSelection) {
-        services.settings.colorSelection = color
+        settings.colorSelection = color
         sync.sync()
-        activeController?.setColor(InkColor(services.settings.currentColor))
+        activeController?.setColor(InkColor(settings.currentColor))
     }
 
     func pickCustomColor(_ color: SettingsColor) {
-        services.settings.customColor = color
+        settings.customColor = color
         pick(.custom)
     }
 
     func showColorPicker() {
-        colorPicker.show(services.settings.customColor) { [weak self] in self?.pickCustomColor($0) }
+        colorPicker.show(settings.customColor) { [weak self] in self?.pickCustomColor($0) }
     }
 
     func pickWidth(_ index: Int) {
-        services.settings.widthIndex = index
+        settings.widthIndex = index
         sync.sync()
-        activeController?.setWidth(WidthPreset.allCases[services.settings.widthIndex])
+        activeController?.setWidth(WidthPreset.allCases[settings.widthIndex])
     }
 
     // MARK: Whiteboard
@@ -374,14 +383,14 @@ final class AnnotationCoordinator: FeatureCoordinator {
     private func showWhiteboard() {
         guard let display = boardDisplay else { return }
         unhideApp()
-        let isWindowed = services.settings.whiteboardIsWindowed
+        let isWindowed = settings.whiteboardIsWindowed
         whiteboard.show(
             isWindowed ? .window : .fullScreen(displayID: display.id),
             on: isWindowed ? display : displays.first { $0.id == display.id } ?? display,
             staysInside: recordedArea != nil
         )
         if let panel = whiteboard.panel {
-            services.recordedWindows.add(panel)
+            recordedWindows.add(panel)
             panel.onQuit = { [weak self] in self?.leaveDrawMode() ?? false }
         }
         activate(whiteboard.controller)
@@ -403,9 +412,9 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     /// Changes how the board opens, and changes it at once if it is open.
     func setWhiteboardWindowed(_ isWindowed: Bool) {
-        services.settings.whiteboardIsWindowed = isWindowed
+        settings.whiteboardIsWindowed = isWindowed
         guard whiteboard.isVisible, whiteboard.isFullScreen == isWindowed else { return }
-        if isWindowed, let mode = modeBeforeBoard { services.state.setAnnotationMode(mode) }
+        if isWindowed, let mode = modeBeforeBoard { state.setAnnotationMode(mode) }
         modeBeforeBoard = nil
         showWhiteboard()
     }

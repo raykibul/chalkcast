@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import CameraKit
 import CaptureKit
 import LibraryKit
 import PlatformKit
@@ -30,6 +31,7 @@ extension RecordingCoordinator {
             try await testDisplays(test, services)
         } else {
             try await testFlow(test, services)
+            try await testCameraRecording(test, services)
         }
         await testMessages(test)
         await test.snapshot(
@@ -49,6 +51,12 @@ extension RecordingCoordinator {
         if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it") }
         fixIt.update(to: [.microphoneAccess(canAsk: false)])
         if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it-microphone") }
+        for (problem, name) in [
+            (PreflightProblem.cameraAccess(canAsk: true), "camera-access"), (.noCamera, "no-camera"),
+        ] {
+            fixIt.update(to: [problem])
+            if let view = fixIt.panel?.contentView { await test.snapshot(view, as: "fix-it-\(name)") }
+        }
         fixIt.close()
         await test.snapshot(Self.bar(services), as: "bar-idle")
     }
@@ -62,9 +70,21 @@ extension RecordingCoordinator {
             !services.annotation.whiteboard.isVisible && picker.panel?.occlusionState.contains(.visible) == true
         }
         if let view = picker.panel?.contentView { await test.snapshot(view, as: "picker-reason") }
-        for tab in TargetPickerWindow.Tab.allCases {
+        let usesRealCamera = services.configuration.usesRealCameraAndMicrophone
+        for tab in TargetPickerWindow.Tab.allCases where tab != .camera || !usesRealCamera {
             picker.tab = tab
             await picker.loaded()
+            if tab == .camera {
+                await test.check("the picker shows the camera") { services.camera.status == .running }
+                // Snapshots leave it out, because it is drawn with Metal.
+                await test.check("with its picture") {
+                    guard let view = picker.panel?.contentView?.firstDescendant(CameraBubbleView.self) else {
+                        return false
+                    }
+                    return view.isVisible(at: CGPoint(x: view.bounds.midX, y: view.bounds.midY))
+                        && view.isVisible(at: CGPoint(x: 10, y: view.bounds.midY))
+                }
+            }
             if tab == .window, case .loaded(let list) = picker.windows, let first = list.first { picker.choose(first) }
             if let view = picker.panel?.contentView {
                 await test.snapshot(view, as: "picker-\(tab.rawValue.lowercased())")
@@ -75,9 +95,56 @@ extension RecordingCoordinator {
         await test.check("not without a microphone") { !picker.isListening }
         settings.microphoneChoice = .automatic
         await test.check("and again with one") { picker.isListening }
+        if !usesRealCamera {
+            test.check("the camera can be recorded", picker.canStart)
+            test.check("looking at it does not choose it", targets.choice != .camera)
+        }
         picker.close()
         test.check("picker closes", picker.panel == nil)
         test.check("and stops listening", !picker.isListening && picker.meter.loudness == 0)
+        await test.check("and the camera is off again") { services.camera.status == .off }
+        if let display = targets.displays.first { targets.choose(display) }
+    }
+
+    /// Only with the generated camera: recording the real one is for the teacher to start.
+    private func testCameraRecording(_ test: SelfTest, _ services: AppServices) async throws {
+        guard !services.configuration.usesRealCameraAndMicrophone else { return }
+        let (camera, before) = (services.camera, targets.choice)
+        services.settings.backgroundMode = .remove
+        camera.turnOn()
+        await test.check("the bubble is there", within: .seconds(10)) { camera.bubble.isShown }
+        targets.chooseCamera()
+        toggle()
+        await test.check("camera countdown starts", within: .seconds(15)) { phase == .countdown }
+        countdown.skip()
+        await test.check("the camera is recorded") { phase == .recording }
+        test.check("the bubble is hidden meanwhile", !camera.bubble.isShown)
+        await test.check("voice arrives") { meter.loudness > 0 }
+        await test.check("for two seconds", within: .seconds(5)) { elapsedSeconds >= 2 }
+        services.settings.backgroundMode = .none
+        await test.check("and two more", within: .seconds(5)) { elapsedSeconds >= 4 }
+        await test.snapshot(Self.bar(services), as: "bar-recording-camera")
+        stopRecording()
+        await test.check("the camera recording is saved", within: .seconds(10)) { phase == .notRecording }
+        await testRoomForReview(test, services)
+        if let before, case .display(let uuid) = before,
+            let display = targets.displays.first(where: { $0.uuid == uuid })
+        {
+            targets.choose(display)
+        }
+        guard let file = lastRecording else { return test.check("a camera file", false) }
+        let asset = AVURLAsset(url: file.url)
+        let tracks = try await asset.load(.tracks)
+        test.check("it has picture and sound", Set(tracks.map(\.mediaType)) == [.video, .audio])
+        test.check("no camera frames lost", file.statistics.framesDropped == 0, "\(file.statistics.framesDropped)")
+        let generator = AVAssetImageGenerator(asset: asset)
+        for (name, second) in [("replaced", 1), ("original", 3.5)] {
+            let picture = try await generator.image(at: CMTime(seconds: second, preferredTimescale: 600)).image
+            await test.snapshot(Image(decorative: picture, scale: 2), as: "camera-video-\(name)")
+        }
+        try await testReview(test, services, of: file, savesPicture: false)
+        await test.check("then the bubble is back", within: .seconds(10)) { camera.bubble.isShown }
+        camera.turnOff()
     }
 
     /// The selector covers the screen, so it is open for moments only, and closes itself whatever happens here.

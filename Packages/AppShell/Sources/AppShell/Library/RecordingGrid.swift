@@ -127,6 +127,14 @@ struct RecordingGrid: NSViewRepresentable {
 
         func collectionView(
             _ view: NSCollectionView,
+            canDragItemsAt paths: Set<IndexPath>,
+            with event: NSEvent
+        ) -> Bool {
+            library.mayDrag(paths.sorted().compactMap { source.itemIdentifier(for: $0) })
+        }
+
+        func collectionView(
+            _ view: NSCollectionView,
             pasteboardWriterForItemAt path: IndexPath
         ) -> (any NSPasteboardWriting)? {
             source.itemIdentifier(for: path).flatMap { recordings[$0] }.flatMap { $0.isMissing ? nil : $0.url as NSURL }

@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 
 /// Camera pipeline and bubble window.
 ///
-/// One pipeline serves the bubble and the preview in the settings. The camera runs only while one of them is on screen.
+/// One pipeline serves the bubble, the preview in the settings and camera recordings. The camera runs only while one of
+/// them needs it.
 @MainActor
 @Observable
 final class CameraCoordinator: FeatureCoordinator {
@@ -77,6 +78,8 @@ final class CameraCoordinator: FeatureCoordinator {
     @ObservationIgnored private var earlyEvent: CameraSourceEvent?
     @ObservationIgnored private let sleepWatcher: SleepWatcher
     private var previews: Set<ObjectIdentifier> = []
+    /// What to call when the camera fails, for everyone who shows the whole picture.
+    private var fullFrameUsers: [FullFrameUser: @Sendable () -> Void] = [:]
     @ObservationIgnored private var ownPictureURL: URL?
     @ObservationIgnored private var worker: Task<Void, Never>?
     @ObservationIgnored private var needsUpdate = false
@@ -136,7 +139,7 @@ final class CameraCoordinator: FeatureCoordinator {
         observeChanges(of: self) { if $0.isStarted { $0.applyEffect() } }
         observeChanges(of: self) {
             guard $0.isStarted else { return }
-            _ = ($0.isOn, $0.previews, $0.needsAccess, $0.settings.cameraID)
+            _ = ($0.isOn, $0.previews, $0.isFullFrame, $0.needsAccess, $0.settings.cameraID)
         } then: {
             $0.update()
         }
@@ -160,6 +163,8 @@ final class CameraCoordinator: FeatureCoordinator {
 
     /// Shows or hides the bubble, as its shortcut does.
     func toggle() {
+        // It could not be seen, and the camera stays on in any case.
+        guard !isFullFrame else { return }
         returnsAfterReview = false
         if isOn { turnOff() } else { turnOn() }
     }
@@ -210,6 +215,37 @@ final class CameraCoordinator: FeatureCoordinator {
     }
     func removePreview(_ preview: AnyObject) { previews.remove(ObjectIdentifier(preview)) }
 
+    // MARK: Full frame
+
+    struct FullFrameUser: Hashable, Sendable { fileprivate let id = UUID() }
+
+    /// Whether the whole camera picture is recorded, or previewed for that. The bubble is hidden meanwhile.
+    var isFullFrame: Bool { !fullFrameUsers.isEmpty }
+
+    /// Turns the camera on for a video of the whole picture, until `endFullFrame`. A removed background is replaced by the
+    /// chosen one, since there is nothing behind it. `onFailure` is called if the camera can't be opened or stops working.
+    func beginFullFrame(onFailure: @escaping @Sendable () -> Void = {}) -> FullFrameUser {
+        let user = FullFrameUser()
+        failed = nil
+        fullFrameUsers[user] = onFailure
+        sleepWatcher.noticePresence()
+        // At once, so that the first picture is already right.
+        applyEffect()
+        syncBubble()
+        update()
+        return user
+    }
+
+    /// Safe to call more than once.
+    func endFullFrame(_ user: FullFrameUser) {
+        guard fullFrameUsers.removeValue(forKey: user) != nil, !isFullFrame else { return }
+        applyEffect()
+        update()
+    }
+
+    /// Whether any camera is connected. Can take a moment.
+    func hasCamera() async -> Bool { await Task.detached { [system] in !system.available().isEmpty }.value }
+
     /// After `Status.failed`.
     func retry() {
         failed = nil
@@ -241,7 +277,7 @@ final class CameraCoordinator: FeatureCoordinator {
             isSystemPortraitActive = false
             return
         }
-        guard !sleepWatcher.isAway, isOn || (!previews.isEmpty && !needsAccess) else {
+        guard !sleepWatcher.isAway, isOn || ((!previews.isEmpty || isFullFrame) && !needsAccess) else {
             opened = nil
             failed = nil
             if status != .off {
@@ -274,7 +310,7 @@ final class CameraCoordinator: FeatureCoordinator {
             if let earlyEvent { handle(earlyEvent) }
         } catch CameraSourceError.cameraNotFound {
             status = .noCamera
-            if isOn && !hadNoCamera {
+            if isOn && !isFullFrame && !hadNoCamera {
                 show(.init("No camera found. The bubble appears when you connect one.", icon: "video.slash"))
             }
         } catch CameraSourceError.notAuthorized {
@@ -309,7 +345,7 @@ final class CameraCoordinator: FeatureCoordinator {
                 return
             }
             status = .disconnected
-            if isOn {
+            if isOn && !isFullFrame {
                 show(.init("Camera disconnected. The bubble returns when you reconnect it.", icon: "video.slash"))
             }
         case .reconnected:
@@ -335,8 +371,10 @@ final class CameraCoordinator: FeatureCoordinator {
         log.error("The camera failed")
         failed = choice
         status = .failed
+        for onFailure in fullFrameUsers.values { onFailure() }
         guard isOn else { return }
         isOn = false
+        guard !isFullFrame else { return }
         show(
             .init("The camera stopped working. Check it, then show the bubble again.", icon: "exclamationmark.triangle")
         )
@@ -344,7 +382,9 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func syncBubble() {
         // While another camera opens, the bubble stays where it is.
-        let isShown = isOn && !sleepWatcher.isAway && (status == .running || (status == .starting && bubble.isShown))
+        let isShown =
+            isOn && !isFullFrame && !sleepWatcher.isAway
+            && (status == .running || (status == .starting && bubble.isShown))
         if isShown { bubble.show(pipeline) } else { bubble.hide() }
     }
 
@@ -359,6 +399,7 @@ final class CameraCoordinator: FeatureCoordinator {
             switch settings.backgroundMode {
             case .none: .none
             case .blur: .blur(strength: settings.blurStrength)
+            case .remove where isFullFrame: .replace(replacement)
             case .remove: .remove
             case .replace: .replace(replacement)
             }
