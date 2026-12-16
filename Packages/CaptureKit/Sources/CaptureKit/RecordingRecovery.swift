@@ -40,6 +40,14 @@ public enum RecordingRecovery {
         return found.sorted { $0.startedAt > $1.startedAt }
     }
 
+    /// Deletes unfinished conversions that were given up or cut short, which nothing else would ever remove. Leaves every
+    /// recording alone, and everything that belongs to one being written, converted or recovered by any process. Call at
+    /// launch with the library folder.
+    @discardableResult
+    public static func removeLeftovers(in library: URL) async -> Int {
+        RecordingFiles.removeAbandonedConversions(in: library)
+    }
+
     /// Converts the recording to `.mp4` and moves it into `library`, returning where it is now. Falls back to the
     /// `.mov` like a normal stop. On an error the unfinished file stays in place.
     public static func recover(_ recording: InterruptedRecording, into library: URL) async throws -> FinishedRecording {

@@ -656,6 +656,32 @@ import Testing
         #expect(library.locks.isEmpty)
     }
 
+    @Test func abandonedConversionsAreRemovedAtLaunch() async throws {
+        let library = try TemporaryLibrary()
+        let rig = Rig(library.configuration())
+        try await rig.begin()
+        await rig.advance(2)
+        let running = try #require(library.inProgress.first)
+        let folder = RecordingFiles.inProgressFolder(in: library.url)
+        func add(_ name: String) throws -> String {
+            try Data("part".utf8).write(to: folder.appending(path: name))
+            return name
+        }
+        // Belongs to the recording that is running.
+        let claimed = try add((running as NSString).deletingPathExtension + ".0123ABCD.remux.mp4")
+        let recoverable = try add("Interrupted.mov")
+        let others = [try add("Interrupted.mp4"), try add("Interrupted.remux.mp4"), try add("A.notahexa.remux.mp4")]
+        _ = try add("Interrupted.0123ABCD.remux.mp4")
+        _ = try add("Published already 2.89ABCDEF.remux.mp4")
+
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url) == 2)
+        #expect(Set(library.inProgress) == Set([running, claimed, recoverable] + others))
+        #expect(library.locks.count == 1)
+        _ = try await rig.session.stop()
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url) == 0)
+        #expect(await RecordingRecovery.removeLeftovers(in: library.url.appending(path: "gone")) == 0)
+    }
+
     @Test func runningRecordingsAndJunkAreLeftAlone() async throws {
         let library = try TemporaryLibrary()
         let rig = Rig(library.configuration())

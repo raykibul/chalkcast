@@ -122,14 +122,39 @@ enum RecordingFiles {
         return try move(movie, into: library, baseName: baseName)
     }
 
-    /// Deletes what interrupted conversions of this very movie left behind.
+    /// Deletes what interrupted conversions of this very movie left behind. The caller holds the claim on the movie.
     static func removeConversionLeftovers(of movie: URL) {
-        let prefix = movie.deletingPathExtension().lastPathComponent + "."
-        let length = prefix.count + conversionTagLength + remuxSuffix.count
-        let folder = movie.deletingLastPathComponent()
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        where name.hasPrefix(prefix) && name.hasSuffix(remuxSuffix) && name.count == length {
-            try? FileManager.default.removeItem(at: folder.appending(path: name))
+        let baseName = movie.deletingPathExtension().lastPathComponent
+        for leftover in conversions(in: movie.deletingLastPathComponent()) where leftover.baseName == baseName {
+            try? FileManager.default.removeItem(at: leftover.file)
+        }
+    }
+
+    /// Deletes every unfinished conversion whose movie nobody is working on. They are never the only copy: the movie is
+    /// deleted only after its conversion was moved to the library. Movies are not touched. Returns how many were deleted.
+    static func removeAbandonedConversions(in library: URL) -> Int {
+        let folder = inProgressFolder(in: library)
+        var count = 0
+        for leftover in conversions(in: folder) {
+            guard let claim = InProgressClaim.claim(folder.appending(path: leftover.baseName + ".mov")) else { continue }
+            defer { claim.release() }
+            if (try? FileManager.default.removeItem(at: leftover.file)) != nil { count += 1 }
+        }
+        return count
+    }
+
+    /// Files named as `publish` names its conversions, with the name of the movie they were made from.
+    private static func conversions(in folder: URL) -> [(file: URL, baseName: String)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.compactMap { name in
+            guard name.hasSuffix(remuxSuffix) else { return nil }
+            let parts = name.dropLast(remuxSuffix.count)
+            let tag = parts.suffix(conversionTagLength)
+            let baseName = parts.dropLast(conversionTagLength + 1)
+            guard !baseName.isEmpty, tag.allSatisfy(\.isHexDigit), parts.dropLast(conversionTagLength).last == "." else {
+                return nil
+            }
+            return (folder.appending(path: name), String(baseName))
         }
     }
 }
