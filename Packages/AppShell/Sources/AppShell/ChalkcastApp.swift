@@ -24,6 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services.start()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task { sender.reply(toApplicationShouldTerminate: await services.prepareToQuit()) }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         services.stop()
     }

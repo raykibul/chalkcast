@@ -10,7 +10,7 @@ import Testing
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
 
-        let configuration = LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path])
+        let configuration = try LaunchConfiguration(arguments: ["Chalkcast", "--sandbox", folder.path])
 
         #expect(configuration.defaults !== UserDefaults.standard)
         for url in [configuration.applicationSupportFolder, configuration.thumbnailFolder, configuration.libraryFolder]
@@ -19,13 +19,27 @@ import Testing
         }
         configuration.defaults.set("value", forKey: "probe")
         #expect(UserDefaults.standard.string(forKey: "probe") == nil)
+        configuration.defaults.synchronize()
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "settings.plist").path))
+        #expect(!configuration.usesRealScreen && !configuration.usesRealCameraAndMicrophone)
         configuration.defaults.removePersistentDomain(forName: folder.appending(path: "settings").path)
     }
 
-    @Test func normalLaunchUsesTheStandardLocations() {
-        let configuration = LaunchConfiguration(arguments: ["Chalkcast"])
+    @Test func normalLaunchUsesTheStandardLocations() throws {
+        let configuration = try LaunchConfiguration(arguments: ["Chalkcast"])
         #expect(configuration.defaults === UserDefaults.standard)
         #expect(configuration.libraryFolder == nil)
+        #expect(configuration.usesRealScreen && configuration.usesRealCameraAndMicrophone)
+    }
+
+    @Test(arguments: [
+        ["--sandbox"], ["--sandbox", "--real-screen"], ["--sandbox=/tmp/x"], ["--sandbx", "/tmp/x"], ["--real-screen"],
+        ["--sandbox", "relative"],
+    ])
+    func mistypedOptionsAreRefused(arguments: [String]) {
+        #expect(throws: LaunchConfiguration.InvalidArguments.self) {
+            try LaunchConfiguration(arguments: ["Chalkcast"] + arguments)
+        }
     }
 
     @Test func exclusionsFollowAddedAndRemovedWindows() {

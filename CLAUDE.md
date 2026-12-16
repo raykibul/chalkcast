@@ -21,4 +21,5 @@ Native macOS 15+ lesson recorder. Read `docs/chalkcast-tech-spec.md` for behavio
 
 - Never trigger a permission prompt, change TCC, or switch on the real camera or microphone from a test or script. Use the synthetic sources.
 - Tests never touch the real `~/Movies/Chalkcast`, `UserDefaults.standard` or Application Support; inject temporary locations.
+- This Mac may have granted the signed app access to screen, camera and microphone, so no prompt will stop a mistake. Launch a built app only as `open -n <app> --args --sandbox <temporary folder>`, adding `--real-screen` only when the real screen is what you test. Quit only the instance you started.
 - A test must not leave a window, process or event-capturing overlay behind.

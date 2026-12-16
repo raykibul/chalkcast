@@ -6,8 +6,15 @@ import PlatformKit
 protocol FeatureCoordinator: AnyObject {
     /// Called once, after every coordinator exists. Set hotkey handlers here.
     func start()
-    /// Called when the app quits. Must not block; see `AppDelegate` for work that has to finish first.
+    /// Called before quitting, for work that has to finish first, such as saving a recording. Return false to
+    /// keep the app running.
+    func prepareToQuit() async -> Bool
+    /// Called when the app quits. Must not block.
     func stop()
+}
+
+extension FeatureCoordinator {
+    func prepareToQuit() async -> Bool { true }
 }
 
 /// Everything shared between features, created once at launch. Coordinators reach each other only through here.
@@ -17,7 +24,7 @@ final class AppServices {
     let state = AppState()
     let settings: SettingsStore
     let permissions: PermissionsManager
-    let hotkeys = HotkeyManager()
+    let hotkeys: HotkeyManager
     let captureExclusions = CaptureExclusions()
 
     private(set) lazy var annotation = AnnotationCoordinator(services: self)
@@ -28,14 +35,25 @@ final class AppServices {
 
     private var features: [any FeatureCoordinator] { [annotation, recording, camera, library, controlBar] }
 
-    init(configuration: LaunchConfiguration = LaunchConfiguration()) {
+    /// Tests pass a sandboxed configuration and a fake provider, and keep the instance alive while they use it.
+    init(
+        configuration: LaunchConfiguration = .fromCommandLine(),
+        permissionProvider: any PermissionProvider = SystemPermissionProvider()
+    ) {
         self.configuration = configuration
         settings = SettingsStore(defaults: configuration.defaults)
-        permissions = PermissionsManager(defaults: configuration.defaults)
+        permissions = PermissionsManager(provider: permissionProvider, defaults: configuration.defaults)
+        hotkeys = configuration.sandboxFolder == nil ? HotkeyManager() : .inMemory()
     }
 
     func start() {
         for feature in features { feature.start() }
+    }
+
+    /// Asks every feature in turn; the first refusal ends it.
+    func prepareToQuit() async -> Bool {
+        for feature in features where !(await feature.prepareToQuit()) { return false }
+        return true
     }
 
     func stop() {

@@ -11,7 +11,7 @@ final class CaptureExclusions {
 
     @ObservationIgnored private var windows: [ObjectIdentifier: (window: NSWindow, id: CGWindowID)] = [:]
 
-    /// Call after the window was first put on screen; before that it has no window number.
+    /// Call once the window has a window number: with `defer: true` that is when it is first put on screen.
     func add(_ window: NSWindow) {
         guard window.windowNumber > 0 else {
             assertionFailure("Window has no number yet")
