@@ -16,7 +16,7 @@ struct SettingsStoreTests {
         "fadePenDuration", "whiteboardColor", "whiteboardPattern", "countdown", "qualityPreset", "videoCodec",
         "showsCursor", "highlightsClicks", "recordsSystemAudio", "recordsMicrophone", "microphoneID",
         "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
-        "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePosition", "mirrorsCamera", "libraryFolder",
+        "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePlacements", "mirrorsCamera", "libraryFolder",
         "showsInDock", "hasCompletedOnboarding",
     ]
 
@@ -48,7 +48,7 @@ struct SettingsStoreTests {
         #expect(store.bubbleShape == "circle")
         #expect(store.bubbleSize == "medium")
         #expect(store.bubbleCustomHeight == nil)
-        #expect(store.bubblePosition == nil)
+        #expect(store.bubblePlacements.isEmpty)
         #expect(!store.mirrorsCamera)
         #expect(store.libraryFolder.path(percentEncoded: false).hasSuffix("/Movies/Chalkcast/"))
         #expect(!store.showsInDock)
@@ -73,7 +73,10 @@ struct SettingsStoreTests {
         let store = SettingsStore(defaults: defaults)
         let green = SettingsColor(red: 0, green: 1, blue: 0)
         let region = SavedRegion(displayUUID: "D", rect: CGRect(x: 1, y: 2, width: 300, height: 200))
-        let position = BubblePosition(displayUUID: "D", center: CGPoint(x: 0.25, y: 0.75))
+        let placements = [
+            BubblePlacement(displayUUID: "D", center: CGPoint(x: 0.25, y: 0.75), size: "small", customHeight: 200),
+            BubblePlacement(center: CGPoint(x: 0.9, y: 0.1), corner: "bottomRight", size: "large"),
+        ]
         store.palette[2] = green
         store.customColor = green
         store.colorSelection = .custom
@@ -101,7 +104,7 @@ struct SettingsStoreTests {
         store.bubbleShape = "roundedRect"
         store.bubbleSize = "large"
         store.bubbleCustomHeight = 222
-        store.bubblePosition = position
+        store.bubblePlacements = placements
         store.mirrorsCamera = true
         store.libraryFolder = URL(filePath: "/Volumes/Disk 1/Lektionen ü", directoryHint: .isDirectory)
         store.showsInDock = true
@@ -133,7 +136,7 @@ struct SettingsStoreTests {
         #expect(next.bubbleShape == "roundedRect")
         #expect(next.bubbleSize == "large")
         #expect(next.bubbleCustomHeight == 222)
-        #expect(next.bubblePosition == position)
+        #expect(next.bubblePlacements == placements)
         #expect(next.mirrorsCamera)
         #expect(next.libraryFolder.path(percentEncoded: false) == "/Volumes/Disk 1/Lektionen ü/")
         #expect(next.showsInDock)
@@ -141,10 +144,27 @@ struct SettingsStoreTests {
 
         // Going back to "system default" has to persist too.
         next.microphoneID = nil
-        next.bubblePosition = nil
+        next.bubblePlacements = []
         let last = SettingsStore(defaults: defaults)
         #expect(last.microphoneID == nil)
-        #expect(last.bubblePosition == nil)
+        #expect(last.bubblePlacements.isEmpty)
+    }
+
+    @Test func bubblePlacementsKeepTheNewestPerDisplayInRange() {
+        let store = SettingsStore(defaults: defaults)
+        store.bubblePlacements = [
+            BubblePlacement(displayUUID: "A", center: CGPoint(x: 3, y: -1), size: "small", customHeight: 5),
+            BubblePlacement(displayUUID: "B", center: .zero, size: "large"),
+            BubblePlacement(displayUUID: "A", center: .zero, size: "large"),
+        ]
+        #expect(
+            store.bubblePlacements == [
+                BubblePlacement(displayUUID: "A", center: CGPoint(x: 1, y: 0), size: "small", customHeight: 120),
+                BubblePlacement(displayUUID: "B", center: .zero, size: "large"),
+            ]
+        )
+        store.bubblePlacements = (0..<50).map { BubblePlacement(displayUUID: "\($0)", center: .zero, size: "small") }
+        #expect(store.bubblePlacements.count == 20)
     }
 
     @Test func assignedValuesAreKeptInRange() {
