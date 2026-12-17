@@ -684,6 +684,67 @@ final class CameraFixture {
         #expect(fixture.bubble.panel.frame.width > 200)
     }
 
+    /// Without a camera, because the effects of several running at once can crash Vision.
+    @Test func withoutABackgroundTheBubbleCanLeaveTheScreen() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        let settings = fixture.settings
+        func makeBubble() -> BubbleWindowController {
+            BubbleWindowController(
+                settings: settings,
+                recordedWindows: fixture.services.recordedWindows,
+                displays: { [CameraFixture.laptop] },
+                orderFront: { _ in },
+                notifications: fixture.screens
+            )
+        }
+        settings.shapeChoice = .roundedRect
+        settings.sizeChoice = .large
+        settings.backgroundMode = .remove
+        let bubble = makeBubble()
+        bubble.show(fixture.camera.pipeline)
+        let source = SyntheticFrameSource(content: .emptyRoom, width: 160, height: 90)
+        bubble.picture.display(try #require(source.makeFrame(index: 0, time: .zero)))
+
+        let start = bubble.panel.frame
+        let middle = CGPoint(x: start.midX, y: start.midY)
+        bubble.pointerDown(at: middle)
+        // Down to the right, until only the upper left quarter is on the screen.
+        let corner = CGPoint(x: 1440, y: 0)
+        bubble.pointerUp(at: corner)
+        let outside = CGRect(origin: CGPoint(x: 1440 - start.width / 2, y: -160), size: start.size)
+        func isOutside(_ bubble: BubbleWindowController) -> Bool {
+            let frame = bubble.panel.frame
+            return abs(frame.minX - outside.minX) <= 1 && abs(frame.minY - outside.minY) <= 1
+        }
+        #expect(isOutside(bubble))
+
+        settings.backgroundMode = .blur
+        #expect(
+            await eventually { CameraFixture.laptop.screen.visibleFrame.contains(bubble.panel.frame) },
+            "a whole picture stays on the screen"
+        )
+        settings.backgroundMode = .remove
+        #expect(await eventually { isOutside(bubble) })
+        bubble.hide()
+
+        let next = makeBubble()
+        next.show(fixture.camera.pipeline)
+        #expect(isOutside(next), "also after a restart")
+        // Recording the display must not move it.
+        let screen = CameraFixture.laptop.screen
+        let area = RecordedArea(
+            displayUUID: "laptop",
+            frame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            isWholeDisplay: true
+        )
+        #expect(next.stay(in: area) && isOutside(next))
+        next.move(to: .topLeft)
+        #expect(screen.visibleFrame.contains(next.panel.frame))
+        next.hide()
+    }
+
     /// Settings are followed one turn later. The Dock or a display may change, or the bubble come back, before that.
     @Test func aSizeChosenRightBeforeTheDisplaysChangeIsNotLost() async throws {
         let fixture = try CameraFixture()
@@ -700,6 +761,9 @@ final class CameraFixture {
         fixture.settings.sizeChoice = .large
         fixture.bubble.show(fixture.camera.pipeline)
         #expect(fixture.settings.sizeChoice == .large && fixture.bubble.panel.frame.height == 320)
+        fixture.settings.sizeChoice = .extraLarge
+        // Two thirds of this display; a larger one shows all 640 points.
+        #expect(await eventually { fixture.bubble.panel.frame.height == 600 })
     }
 
     @Test func theBubbleStaysInTheRecordedAreaAndGoesBack() async throws {

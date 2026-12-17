@@ -101,7 +101,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 |---|---|---|---|
 | C1 | Webcam bubble, always on top | P0 | Draggable; snaps to screen corners |
 | C2 | Shapes: circle, rounded rectangle | P0 | |
-| C3 | Sizes: S, M, L + free resize | P0 | |
+| C3 | Sizes: S, M, L, XL + free resize | P0 | |
 | C4 | Background blur | P0 | Adjustable strength |
 | C5 | Background removal (transparent) | P0 | Only the person is shown over the screen content |
 | C6 | Background replacement (image or solid color) | P1 | Includes a few built-in classroom backgrounds |
@@ -435,7 +435,8 @@ Vision runs on the Apple Neural Engine on Apple silicon, so it adds little CPU l
 
 - Borderless `NSPanel`, transparent, non-activating, above the overlay.
 - Movable by dragging anywhere on it; snaps to corners with 24 pt margin.
-- Resizable from its edge; min 120 pt, max 50% of screen height.
+- When the background is removed, it stays exactly where it is dropped, also partly off the screen (at least 60 pt stay on it), so the teacher can stand at the border or in a corner.
+- Resizable from its edge; min 120 pt, max two thirds of the screen height.
 - When background is removed, the window is fully transparent outside the person, so the teacher can "stand" next to the content.
 - Included in the recording (it's a normal window), unless hidden.
 

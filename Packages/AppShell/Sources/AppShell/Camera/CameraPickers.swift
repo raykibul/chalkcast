@@ -37,6 +37,8 @@ extension BubbleSize {
         case .small: "Small"
         case .medium: "Medium"
         case .large: "Large"
+        // Short, because the control bar's popup is narrow.
+        case .extraLarge: "XL"
         }
     }
 }

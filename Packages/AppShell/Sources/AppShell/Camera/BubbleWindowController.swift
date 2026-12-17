@@ -72,7 +72,10 @@ final class BubbleWindowController {
         connectedDisplays = displays
         self.orderFront = orderFront
         applied = SizeChoice(size: settings.bubbleSize, customHeight: settings.bubbleCustomHeight)
-        geometry = BubbleGeometry(shape: settings.value(\.bubbleShape, default: .circle))
+        geometry = BubbleGeometry(
+            shape: settings.value(\.bubbleShape, default: .circle),
+            mayLeaveScreen: settings.backgroundMode == .remove
+        )
 
         panel = BubblePanel(
             contentRect: frame,
@@ -180,6 +183,9 @@ final class BubbleWindowController {
                 placements.first
                 ?? BubblePlacement(center: .zero, corner: BubbleCorner.bottomRight.rawValue, size: settings.bubbleSize)
             placement.displayUUID = next.uuid
+            // A place far outside another area could leave nothing of the teacher in the video.
+            placement.center.x = min(max(placement.center.x, 0), 1)
+            placement.center.y = min(max(placement.center.y, 0), 1)
             stagePlacements = [placement]
         }
         stage = next
@@ -290,9 +296,13 @@ final class BubbleWindowController {
     private func settingsChanged() {
         let shape = settings.value(\.bubbleShape, default: BubbleShape.circle)
         let choice = SizeChoice(size: settings.bubbleSize, customHeight: settings.bubbleCustomHeight)
-        guard shape != geometry.shape || choice != applied else { return }
+        let mayLeaveScreen = settings.backgroundMode == .remove
+        let freedomChanged = mayLeaveScreen != geometry.mayLeaveScreen
+        guard shape != geometry.shape || choice != applied || freedomChanged else { return }
         let sizeChanged = choice != applied
+        let onlyFreedomChanged = !sizeChanged && shape == geometry.shape
         applied = choice
+        geometry.mayLeaveScreen = mayLeaveScreen
         geometry.shape = shape
         picture.shape = shape
         content.shape = shape
@@ -302,6 +312,8 @@ final class BubbleWindowController {
         }
         guard let screen = currentDisplay?.screen else { return }
         interaction = nil
+        // Back inside the screen when there is a background again. The place outside is kept for the next time.
+        if onlyFreedomChanged { return place() }
         setFrame(geometry.resized(frame, to: size(on: screen), on: screen))
         if sizeChanged { remember(frame) }
     }

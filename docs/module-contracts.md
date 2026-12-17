@@ -88,7 +88,7 @@ enum Screenshotter
 ```swift
 enum BackgroundEffect: Sendable, Equatable { case none, blur(strength: Double), remove, replace(BackgroundReplacement) }
 enum BubbleShape: String { case circle, roundedRect }
-enum BubbleSize: String { case small, medium, large }
+enum BubbleSize: String { case small, medium, large, extraLarge }
 struct BubbleGeometry                       // snap, clamp, resize math; BubbleScreen.reservedBottom stays free at the corners
 enum CameraDevices
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource

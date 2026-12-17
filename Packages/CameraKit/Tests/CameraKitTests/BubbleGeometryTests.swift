@@ -23,8 +23,8 @@ struct BubbleGeometryTests {
     let rect = BubbleGeometry(shape: .roundedRect)
 
     @Test func presetSizesGrowAndKeepTheShape() {
-        let heights = [BubbleSize.small, .medium, .large].map { circle.size(for: $0, on: main).height }
-        #expect(heights == heights.sorted() && Set(heights).count == 3)
+        let heights = [BubbleSize.small, .medium, .large, .extraLarge].map { circle.size(for: $0, on: main).height }
+        #expect(heights == heights.sorted() && Set(heights).count == 4)
         for size in BubbleSize.allCases {
             let square = circle.size(for: size, on: main)
             #expect(square.width == square.height)
@@ -33,13 +33,28 @@ struct BubbleGeometryTests {
         }
     }
 
+    /// On a 14-inch MacBook Pro and on a 27-inch display, in both shapes.
+    @Test(arguments: [CGSize(width: 1512, height: 982), CGSize(width: 2560, height: 1440)])
+    func extraLargeIsTwiceAsLargeAsLarge(display: CGSize) {
+        let frame = CGRect(origin: .zero, size: display)
+        let visible = CGRect(x: 0, y: 0, width: display.width, height: display.height - 33)
+        let screen = BubbleScreen(frame: frame, visibleFrame: visible, reservedBottom: 64)
+        for geometry in [circle, rect] {
+            let size = geometry.size(for: .extraLarge, on: screen)
+            #expect(size.height == 2 * geometry.size(for: .large, on: screen).height)
+            for corner in BubbleCorner.allCases {
+                #expect(visible.contains(geometry.frame(size: size, in: corner, of: screen)))
+            }
+        }
+    }
+
     @Test func sizeLimits() {
         #expect(circle.size(height: 10, on: main).height == 120)
-        // Half of the whole display, not of the part without menu bar and Dock.
-        #expect(circle.size(height: 5000, on: main).height == 450)
+        // Two thirds of the whole display, not of the part without menu bar and Dock.
+        #expect(circle.size(height: 5000, on: main).height == 600)
         let tiny = BubbleScreen(
-            frame: CGRect(x: 0, y: 0, width: 320, height: 200),
-            visibleFrame: CGRect(x: 0, y: 0, width: 320, height: 200)
+            frame: CGRect(x: 0, y: 0, width: 320, height: 170),
+            visibleFrame: CGRect(x: 0, y: 0, width: 320, height: 170)
         )
         #expect(circle.size(for: .large, on: tiny).height == 120)
     }
@@ -86,8 +101,8 @@ struct BubbleGeometryTests {
         let size = circle.size(height: 720, on: large)
         #expect(size.height == 720)
         let dropped = circle.dropped(CGRect(origin: CGPoint(x: 400, y: 100), size: size), on: [main, large])
-        #expect(dropped == CGRect(x: 535, y: 235, width: 450, height: 450))
-        #expect(circle.clamped(CGRect(origin: CGPoint(x: 5000, y: 100), size: size), to: main).height == 450)
+        #expect(dropped == CGRect(x: 460, y: 160, width: 600, height: 600))
+        #expect(circle.clamped(CGRect(origin: CGPoint(x: 5000, y: 100), size: size), to: main).height == 600)
     }
 
     @Test func aWideBubbleFitsANarrowDisplay() {
@@ -100,7 +115,7 @@ struct BubbleGeometryTests {
         for corner in BubbleCorner.allCases {
             #expect(portrait.visibleFrame.contains(rect.frame(size: size, in: corner, of: portrait)))
         }
-        #expect(circle.size(height: 5000, on: portrait).height == 960)
+        #expect(circle.size(height: 5000, on: portrait).height == 1032)
     }
 
     @Test func droppingInTheMiddleDoesNotSnap() {
@@ -111,6 +126,31 @@ struct BubbleGeometryTests {
     @Test func droppingHalfOutsideMovesBackInside() {
         let frame = CGRect(x: 1400, y: 400, width: 200, height: 200)
         #expect(circle.dropped(frame, on: [main, second]) == CGRect(x: 1240, y: 400, width: 200, height: 200))
+    }
+
+    @Test func aFreeBubbleStaysWhereItIsDroppedAsLongAsAPartIsVisible() {
+        let free = BubbleGeometry(shape: .roundedRect, mayLeaveScreen: true)
+        let size = free.size(for: .extraLarge, on: second)
+        // Half outside at the right, or behind the Dock, or close to a corner: nothing pulls it back.
+        for origin in [
+            CGPoint(x: -size.width / 2, y: -100), CGPoint(x: -1500, y: -300 - size.height / 2),
+            CGPoint(x: -1900, y: -280),
+        ] {
+            let frame = CGRect(origin: origin, size: size)
+            #expect(free.dropped(frame, on: [second]) == frame)
+        }
+        for direction in [CGPoint(x: 1, y: 1), CGPoint(x: -1, y: -1), CGPoint(x: 1, y: -1)] {
+            let far = CGRect(origin: CGPoint(x: direction.x * 9000, y: direction.y * 9000), size: size)
+            let part = free.dropped(far, on: [second]).intersection(second.frame)
+            #expect(abs(part.width - 60) < 0.01 && abs(part.height - 60) < 0.01)
+        }
+    }
+
+    @Test func aFreeBubbleIsResizedAcrossTheBorder() {
+        let free = BubbleGeometry(shape: .circle, mayLeaveScreen: true)
+        let start = CGRect(x: 1300, y: 300, width: 300, height: 300)
+        let bigger = free.resized(start, dragging: [.left, .top], by: CGSize(width: -100, height: 0), on: main)
+        #expect(bigger == CGRect(x: 1200, y: 300, width: 400, height: 400))
     }
 
     @Test func theDisplayShowingMostOfTheBubbleWins() {
@@ -150,9 +190,9 @@ struct BubbleGeometryTests {
     }
 
     @Test func freeResizeStopsAtTheLimitAndTheScreenBorder() {
-        let start = CGRect(x: 600, y: 300, width: 200, height: 200)
+        let start = CGRect(x: 600, y: 100, width: 200, height: 200)
         let huge = circle.resized(start, dragging: [.right, .top], by: CGSize(width: 2000, height: 0), on: main)
-        #expect(huge == CGRect(x: 600, y: 300, width: 450, height: 450))
+        #expect(huge == CGRect(x: 600, y: 100, width: 600, height: 600))
         let atBorder = CGRect(x: 1140, y: 300, width: 200, height: 200)
         let stopped = circle.resized(atBorder, dragging: [.right, .top], by: CGSize(width: 2000, height: 0), on: main)
         #expect(stopped == CGRect(x: 1140, y: 300, width: 300, height: 300))

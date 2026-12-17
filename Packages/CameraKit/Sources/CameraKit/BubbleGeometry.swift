@@ -9,6 +9,7 @@ public enum BubbleSize: String, CaseIterable, Sendable {
     case small
     case medium
     case large
+    case extraLarge
 }
 
 public enum BubbleCorner: String, CaseIterable, Sendable {
@@ -53,15 +54,23 @@ public struct BubbleEdges: OptionSet, Sendable {
 public struct BubbleGeometry: Sendable, Equatable {
     public static let minimumHeight: CGFloat = 120
     /// Share of the display's full height.
-    public static let maximumHeightShare: CGFloat = 0.5
+    public static let maximumHeightShare: CGFloat = 2 / 3
     /// Space between a snapped bubble and the corner.
     public static let cornerMargin: CGFloat = 24
     /// A bubble dropped within this distance of a corner position jumps there.
     public static let snapDistance: CGFloat = 80
+    /// How much of a bubble that may leave the screen stays on it, in each direction.
+    public static let minimumVisiblePart: CGFloat = 60
 
     public var shape: BubbleShape
+    /// Whether the bubble may be partly outside the screen, and stays exactly where it is dropped. For a removed
+    /// background: the teacher is only a part of the picture then, and could not get to the border otherwise.
+    public var mayLeaveScreen: Bool
 
-    public init(shape: BubbleShape) { self.shape = shape }
+    public init(shape: BubbleShape, mayLeaveScreen: Bool = false) {
+        self.shape = shape
+        self.mayLeaveScreen = mayLeaveScreen
+    }
 
     /// Width divided by height.
     public var aspectRatio: CGFloat {
@@ -79,6 +88,7 @@ public struct BubbleGeometry: Sendable, Equatable {
             case .small: 140
             case .medium: 220
             case .large: 320
+            case .extraLarge: 640
             }
         return self.size(height: height, on: screen)
     }
@@ -121,10 +131,12 @@ public struct BubbleGeometry: Sendable, Equatable {
     }
 
     /// Where a dragged bubble ends up when it is let go: in the nearest corner if it is close to one, otherwise where it
-    /// was dropped, moved as little as needed to be completely visible. Returns `frame` when there are no screens.
+    /// was dropped, moved as little as needed to be completely visible. With `mayLeaveScreen` it does not jump, and only
+    /// a part has to be visible. Returns `frame` when there are no screens.
     public func dropped(_ frame: CGRect, on screens: [BubbleScreen]) -> CGRect {
         guard let screen = screen(for: frame, in: screens) else { return frame }
         let frame = clamped(frame, to: screen)
+        guard !mayLeaveScreen else { return frame }
         let corners = BubbleCorner.allCases.map { self.frame(size: frame.size, in: $0, of: screen) }
         func distance(_ corner: CGRect) -> CGFloat { hypot(corner.minX - frame.minX, corner.minY - frame.minY) }
         guard let nearest = corners.min(by: { distance($0) < distance($1) }), distance(nearest) <= Self.snapDistance
@@ -141,15 +153,22 @@ public struct BubbleGeometry: Sendable, Equatable {
     }
 
     /// Shrinks the bubble if it is too large for this display, and moves it as little as possible so that it is completely
-    /// visible. Use it when displays change, too.
+    /// visible, or partly with `mayLeaveScreen`. Use it when displays change, too.
     public func clamped(_ frame: CGRect, to screen: BubbleScreen) -> CGRect {
-        let area = screen.visibleFrame
+        var area = screen.visibleFrame
         var result = frame
         if frame.height > maximumHeight(on: screen) {
             let size = self.size(height: frame.height, on: screen)
             result = CGRect(
                 origin: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2),
                 size: size
+            )
+        }
+        if mayLeaveScreen {
+            // Also over the menu bar and the Dock: that is where the border of the video is.
+            area = screen.frame.insetBy(
+                dx: Self.minimumVisiblePart - result.width,
+                dy: Self.minimumVisiblePart - result.height
             )
         }
         result.origin.x = max(min(result.minX, area.maxX - result.width), area.minX)
@@ -213,8 +232,8 @@ public struct BubbleGeometry: Sendable, Equatable {
     }
 
     /// Free resize. `start` is the frame when the drag began and `translation` the pointer movement since then.
-    /// The shape keeps its proportions, the opposite side stays where it is, and growth stops at the size limits and at
-    /// the border of the screen.
+    /// The shape keeps its proportions, the opposite side stays where it is, and growth stops at the size limits and,
+    /// unless `mayLeaveScreen`, at the border of the screen.
     public func resized(
         _ start: CGRect,
         dragging edges: BubbleEdges,
@@ -247,7 +266,8 @@ public struct BubbleGeometry: Sendable, Equatable {
             } else {
                 2 * min(start.midY - area.minY, area.maxY - start.midY)
             }
-        let size = self.size(height: min(start.height + growth, roomX / aspectRatio, roomY), on: screen)
+        let room = mayLeaveScreen ? .infinity : min(roomX / aspectRatio, roomY)
+        let size = self.size(height: min(start.height + growth, room), on: screen)
 
         let x =
             if edges.contains(.right) {

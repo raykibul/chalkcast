@@ -235,7 +235,7 @@ public final class SettingsStore {
     }
 
     /// Height in points after resizing freely, at least 120; nil = use `bubbleSize`. Set it to nil when the user picks
-    /// S, M or L. The upper limit depends on the screen, so apply it when showing the bubble.
+    /// a preset. The upper limit depends on the screen, so apply it when showing the bubble.
     public var bubbleCustomHeight: Double? {
         get { read(SettingKeys.bubbleCustomHeight, \.bubbleCustomHeight) }
         set { store(newValue, SettingKeys.bubbleCustomHeight, \.bubbleCustomHeight) }

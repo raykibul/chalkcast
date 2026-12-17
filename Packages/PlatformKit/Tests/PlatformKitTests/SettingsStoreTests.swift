@@ -171,13 +171,13 @@ struct SettingsStoreTests {
     @Test func bubblePlacementsKeepTheNewestPerDisplayInRange() {
         let store = SettingsStore(defaults: defaults)
         store.bubblePlacements = [
-            BubblePlacement(displayUUID: "A", center: CGPoint(x: 3, y: -1), size: "small", customHeight: 5),
+            BubblePlacement(displayUUID: "A", center: CGPoint(x: 3, y: -5), size: "small", customHeight: 5),
             BubblePlacement(displayUUID: "B", center: .zero, size: "large"),
             BubblePlacement(displayUUID: "A", center: .zero, size: "large"),
         ]
         #expect(
             store.bubblePlacements == [
-                BubblePlacement(displayUUID: "A", center: CGPoint(x: 1, y: 0), size: "small", customHeight: 120),
+                BubblePlacement(displayUUID: "A", center: CGPoint(x: 2, y: -1), size: "small", customHeight: 120),
                 BubblePlacement(displayUUID: "B", center: .zero, size: "large"),
             ]
         )

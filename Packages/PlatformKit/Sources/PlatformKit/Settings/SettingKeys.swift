@@ -70,8 +70,9 @@ enum SettingKeys {
         var displays: Set<String?> = []
         return value.filter { displays.insert($0.displayUUID).inserted }.prefix(20).map {
             var placement = $0
-            placement.center.x = $0.center.x.clamped(to: 0...1)
-            placement.center.y = $0.center.y.clamped(to: 0...1)
+            // Outside 0 to 1 when most of a bubble with removed background is off the screen.
+            placement.center.x = $0.center.x.clamped(to: -1...2)
+            placement.center.y = $0.center.y.clamped(to: -1...2)
             placement.customHeight = $0.customHeight.map { $0.clamped(to: 120...10_000) }
             return placement
         }
