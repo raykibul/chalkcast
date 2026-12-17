@@ -421,7 +421,7 @@ import Testing
                 mayEnd.isOn = true
                 ends.append(event)
             case .stopped: ends.append(event)
-            case .level, .duration, .warning: break
+            case .level, .duration, .warning, .window: break
             }
         }
         #expect(ends == [.finishing(error), .stopped(error)])

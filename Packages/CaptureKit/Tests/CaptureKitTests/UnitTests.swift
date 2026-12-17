@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import Testing
 
 @testable import CaptureKit
@@ -269,5 +270,76 @@ private func seconds(_ value: Double) -> CMTime { CMTime(seconds: value, preferr
         await #expect(throws: RecordingError.targetUnavailable) { try await setting.set(-1) }
         try await setting.set(4)
         #expect(await target.applied == [-1, 4])
+    }
+
+    /// The window of a lesson may stand still after the one update that failed.
+    @Test func aFailedValueIsTriedAgainAndReportedIfThatLasts() async throws {
+        let failures = Mutex(1)
+        let applied = Mutex<[Int]>([])
+        let reports = Mutex<[Bool]>([])
+        let setting = LatestSetting<Int>()
+        try await setting.start { value in
+            try failures.withLock {
+                guard $0 == 0 else {
+                    $0 -= 1
+                    throw RecordingError.targetUnavailable
+                }
+            }
+            applied.withLock { $0.append(value) }
+        }
+        let trying = Task {
+            await setting.keepTrying(every: .milliseconds(10), patience: .milliseconds(300)) { works in
+                reports.withLock { $0.append(works) }
+            }
+        }
+        func wait(until condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try? await setting.set(1)
+        try await wait { applied.withLock { $0 == [1] } }
+        #expect(applied.withLock { $0 } == [1])
+        #expect(reports.withLock { $0.isEmpty }, "one failure is nothing to tell")
+
+        failures.withLock { $0 = .max }
+        try? await setting.set(2)
+        try await wait { reports.withLock { $0 == [false] } }
+        #expect(reports.withLock { $0 } == [false])
+        failures.withLock { $0 = 0 }
+        try await wait { reports.withLock { $0.count == 2 } }
+        #expect(reports.withLock { $0 } == [false, true] && applied.withLock { $0 } == [1, 2])
+        trying.cancel()
+        await trying.value
+    }
+}
+
+@Suite struct SharedSettingsTests {
+    private struct Settings: Equatable {
+        var microphone = "old"
+        var position = 0
+    }
+
+    @Test func aFailedChangeIsForgotten() async throws {
+        let applied = Mutex<[Settings]>([])
+        let settings = SharedSettings(Settings()) { new in
+            // Long enough for the others to ask meanwhile.
+            try await Task.sleep(for: .milliseconds(20))
+            applied.withLock { $0.append(new) }
+            if new.microphone == "broken" { throw RecordingError.noMicrophone }
+        }
+        for _ in 1...2 {
+            await #expect(throws: RecordingError.noMicrophone, "also when it is asked for again") {
+                try await settings.change { $0.microphone = "broken" }
+            }
+        }
+        #expect(await settings.current.microphone == "old")
+        try await settings.change { $0.position = 1 }
+        #expect(applied.withLock { $0.last } == Settings(microphone: "old", position: 1))
+        async let first: Void = settings.change { $0.position = 2 }
+        async let second: Void = settings.change { $0.microphone = "new" }
+        _ = try await (first, second)
+        #expect(await settings.current == Settings(microphone: "new", position: 2))
+        let count = applied.withLock { $0.count }
+        try await settings.change { $0.microphone = "new" }
+        #expect(applied.withLock { $0.count } == count, "nothing to do")
     }
 }

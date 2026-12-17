@@ -85,7 +85,7 @@ public struct RecordingConfiguration: Sendable {
     public var capturesSystemAudio: Bool
     public var showsCursor: Bool
     /// The windows of this app that viewers should see, such as a drawing overlay. All its others, also those opened
-    /// later, stay out of the video. Not used for `CaptureTarget.window`, which records that window only.
+    /// later, stay out of the video. For `CaptureTarget.window`, what they show over that window.
     public var visibleWindowIDs: [CGWindowID]
     /// The library folder. Files being written live in its hidden `.inprogress` folder.
     public var outputFolder: URL

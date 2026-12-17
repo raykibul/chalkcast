@@ -5,17 +5,26 @@ import UniformTypeIdentifiers
 /// Takes still pictures with the same targets and the same windows as a recording.
 public enum Screenshotter {
     /// A picture of `target` in full resolution. Of this app, only `visibleWindowIDs` are in it. Throws
-    /// `RecordingError`; never asks for permission.
+    /// `RecordingError`; never asks for permission. A window for which none are given is taken by itself, so it may be
+    /// partly off the screen.
     public static func capture(
         _ target: CaptureTarget,
         visibleWindowIDs: [CGWindowID] = [],
         showsCursor: Bool = false
     ) async throws -> CGImage {
-        let picture = try await CapturePicture(target: target, visibleWindowIDs: visibleWindowIDs)
+        let picture: CapturePicture
+        if case .window(let id) = target, visibleWindowIDs.isEmpty {
+            picture = try await CapturePicture(windowAlone: id)
+        } else {
+            picture = try await CapturePicture(target: target, visibleWindowIDs: visibleWindowIDs)
+        }
         let settings = SCStreamConfiguration()
         settings.width = Int(picture.pixelSize.width)
         settings.height = Int(picture.pixelSize.height)
         if let sourceRect = picture.sourceRect { settings.sourceRect = sourceRect }
+        if let layout = picture.windowLayout(in: picture.pixelSize) {
+            settings.destinationRect = layout.destinationRect
+        }
         settings.showsCursor = showsCursor
         do {
             return try await SCScreenshotManager.captureImage(contentFilter: picture.filter, configuration: settings)

@@ -10,6 +10,8 @@ final class CanvasPanel: NSPanel {
     var onMouseDown: (() -> Void)?
     /// Asked first about ⌘Z (false) and ⇧⌘Z (true), except while typing. Returns whether it did something.
     var onUndo: ((_ isRedo: Bool) -> Bool)?
+    /// Asked first about ⌘Q. Returns whether it did something; otherwise Chalkcast quits.
+    var onQuit: (() -> Bool)?
 
     /// Covers a whole display, including the menu bar.
     init(covering frame: CGRect, level: NSWindow.Level) {
@@ -66,6 +68,7 @@ final class CanvasPanel: NSPanel {
         {
             return true
         }
+        if key == "q", modifiers == .command, onQuit?() == true { return true }
         // A menu bar app has no File menu that would provide it.
         if styleMask.contains(.closable), modifiers == .command, key == "w" {
             performClose(nil)

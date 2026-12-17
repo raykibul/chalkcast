@@ -57,6 +57,27 @@ struct BubbleGeometryTests {
         #expect(circle.dropped(nearby, on: [main, second]) == frame)
     }
 
+    @Test(arguments: BubbleSize.allCases)
+    func theBottomCornersStayAboveReservedSpace(size: BubbleSize) {
+        var screen = main
+        screen.reservedBottom = 64
+        for corner in [BubbleCorner.bottomLeft, .bottomRight] {
+            let frame = rect.frame(size: rect.size(for: size, on: screen), in: corner, of: screen)
+            #expect(abs(frame.minY - 70 - 64) < 0.01)
+            #expect(rect.corner(of: frame, on: screen) == corner)
+        }
+        let top = rect.size(for: size, on: screen)
+        #expect(rect.frame(size: top, in: .topLeft, of: screen) == rect.frame(size: top, in: .topLeft, of: main))
+        screen.reservedBottom = 5000
+        #expect(screen.visibleFrame.contains(rect.frame(size: top, in: .bottomLeft, of: screen)))
+    }
+
+    @Test func whetherTheSmallestBubbleFits() {
+        #expect(circle.fits(in: CGRect(x: 0, y: 0, width: 168, height: 168)))
+        #expect(!circle.fits(in: CGRect(x: 0, y: 0, width: 168, height: 160)))
+        #expect(!rect.fits(in: CGRect(x: 0, y: 0, width: 168, height: 168)))
+    }
+
     @Test func aBubbleTooLargeForItsNewDisplayShrinks() {
         let large = BubbleScreen(
             frame: CGRect(x: 1440, y: 0, width: 2560, height: 1440),

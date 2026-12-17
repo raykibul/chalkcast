@@ -9,6 +9,12 @@ final class ControlBarController: FeatureCoordinator {
     private let settings: SettingsStore
     private(set) var panel: FloatingPanel?
 
+    static let height: CGFloat = 40
+    /// Space between the bar in its first place and the bottom of the screen.
+    static let bottomMargin: CGFloat = 12
+    /// The bar can be as wide as a small screen, so what snaps to the corners stays above it instead of beside it.
+    static let reservedHeight = bottomMargin + height + 12
+
     init(services: AppServices) {
         self.services = services
         settings = services.settings
@@ -65,7 +71,7 @@ final class ControlBarController: FeatureCoordinator {
         let area = screen.visibleFrame
         let center =
             saved.map { CGPoint(x: area.minX + $0.center.x * area.width, y: area.minY + $0.center.y * area.height) }
-            ?? CGPoint(x: area.midX, y: area.minY + 24 + panel.frame.height / 2)
+            ?? CGPoint(x: area.midX, y: area.minY + Self.bottomMargin + panel.frame.height / 2)
         let size = panel.frame.size
         let frame = CGRect(
             x: center.x - size.width / 2,

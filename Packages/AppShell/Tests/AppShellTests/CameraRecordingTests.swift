@@ -16,7 +16,7 @@ import Testing
         let fixture: CameraFixture
         let recording: RecordingCoordinator
 
-        init(camera permission: SystemAuthorization = .granted) throws {
+        init(camera permission: SystemAuthorization = .granted, microphone: (any CaptureSource)? = nil) throws {
             let fixture = try CameraFixture(permission: permission)
             self.fixture = fixture
             fixture.permissions.microphone = .granted
@@ -25,6 +25,7 @@ import Testing
             var environment = RecordingEnvironment.standard(for: fixture.services.configuration)
             environment.orderFront = { _ in }
             environment.camera = { _ in fixture.camera }
+            if let microphone { environment.makeMicrophone = { microphone } }
             environment.makeSource = {
                 Issue.record("the screen must not be recorded")
                 return SyntheticCaptureSource()
@@ -73,6 +74,28 @@ import Testing
         let tracks = try await AVURLAsset(url: file.url).load(.tracks)
         #expect(tracks.map(\.mediaType).sorted { $0.rawValue < $1.rawValue } == [.audio, .video])
         #expect(await eventually { setup.fixture.bubble.isShown }, "the bubble returns")
+        await setup.finish()
+    }
+
+    /// The camera is nowhere on the screen, so nothing is moved into the video.
+    @Test func nothingMovesAndTheMicrophoneCanBeChanged() async throws {
+        let microphone = SyntheticCaptureSource()
+        let setup = try Setup(microphone: microphone)
+        setup.fixture.displays = [CameraFixture.laptop, CameraFixture.projector]
+        await setup.fixture.show()
+        let home = setup.fixture.bubble.panel.frame
+        await setup.record(for: .milliseconds(300))
+        #expect(setup.recording.recordedArea == nil)
+        #expect(setup.recording.problems.isEmpty)
+        #expect(!setup.recording.mayQuit(), "quitting asks here, too")
+        #expect(setup.recording.dialog.dialog != nil)
+        setup.recording.dialog.press("Keep Recording")
+        setup.fixture.settings.microphoneID = "usb"
+        #expect(await eventually { microphone.microphoneID == "usb" })
+        setup.recording.toggle()
+        _ = try await setup.saved()
+        #expect(await eventually { setup.fixture.bubble.isShown })
+        #expect(setup.fixture.bubble.panel.frame == home)
         await setup.finish()
     }
 

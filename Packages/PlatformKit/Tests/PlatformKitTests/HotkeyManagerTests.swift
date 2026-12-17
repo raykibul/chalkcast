@@ -39,6 +39,17 @@ private final class FakeHotkeyBackend: HotkeyBackend {
 struct HotkeyManagerTests {
     private let backend = FakeHotkeyBackend()
 
+    @Test func aClashWithMacOSHasAWayOut() {
+        let manager = HotkeyManager.inMemory(clashingWith: [.toggleDraw])
+        #expect(manager.isUsedBySystem(.toggleDraw) && !manager.isUsedBySystem(.toggleRecording))
+        #expect(manager.alternativeDescription(for: .toggleRecording) == nil)
+        #expect(manager.alternativeDescription(for: .toggleDraw) == "⌃⌥⌘D")
+        manager.useAlternative(for: .toggleDraw)
+        #expect(manager.shortcutDescription(for: .toggleDraw) == "⌃⌥⌘D")
+        #expect(!manager.isUsedBySystem(.toggleDraw))
+        #expect(manager.alternativeDescription(for: .toggleDraw) == nil)
+    }
+
     @Test func defaultsMatchTheSpec() {
         let expected: [HotkeyAction: KeyboardShortcuts.Key] = [
             .toggleDraw: .d, .toggleRecording: .r, .togglePause: .p, .toggleCamera: .c, .toggleWhiteboard: .w,

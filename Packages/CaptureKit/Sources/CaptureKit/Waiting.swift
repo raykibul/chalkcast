@@ -25,6 +25,8 @@ actor LatestSetting<Value: Sendable> {
     private var settledRequests = 0
     private var change: Task<(any Error)?, Never>?
     private var apply: (@Sendable (Value) async throws -> Void)?
+    /// Since when nothing could be applied.
+    private var failingSince: ContinuousClock.Instant?
 
     /// Returns when this value, or one asked for later, is in effect. Before `start` it is only remembered.
     func set(_ value: Value) async throws {
@@ -40,6 +42,27 @@ actor LatestSetting<Value: Sendable> {
     }
 
     func stop() { apply = nil }
+
+    /// Applies the latest value again as long as that fails, until the task is cancelled. `report` is called with false
+    /// when it has failed for `patience`, and with true when it works again.
+    func keepTrying(
+        every interval: Duration,
+        patience: Duration,
+        report: @Sendable (Bool) -> Void
+    ) async {
+        var works = true
+        while true {
+            try? await Task.sleep(for: interval)
+            if failingSince != nil {
+                requests += 1
+                try? await settle()
+            }
+            guard !Task.isCancelled else { return }
+            let worksNow = failingSince.map { works && .now - $0 < patience } ?? true
+            if worksNow != works { report(worksNow) }
+            works = worksNow
+        }
+    }
 
     private func settle() async throws {
         let request = requests
@@ -58,11 +81,39 @@ actor LatestSetting<Value: Sendable> {
         let change = Task { () -> (any Error)? in
             var failure: (any Error)?
             do { try await apply(value) } catch { failure = error }
+            failingSince = failure == nil ? nil : failingSince ?? .now
             settledRequests = request
             change = nil
             return failure
         }
         self.change = change
         return change
+    }
+}
+
+/// Settings that take time to change and are changed from several places. One change at a time, and one that fails is
+/// forgotten, so that no later one brings it along.
+actor SharedSettings<Value: Sendable & Equatable> {
+    private(set) var current: Value
+    private let apply: @Sendable (Value) async throws -> Void
+    private var last: Task<Void, any Error>?
+
+    init(_ value: Value, apply: @escaping @Sendable (Value) async throws -> Void) {
+        current = value
+        self.apply = apply
+    }
+
+    func change(_ edit: @escaping @Sendable (inout Value) -> Void) async throws {
+        let previous = last
+        let change = Task {
+            _ = await previous?.result
+            var new = current
+            edit(&new)
+            guard new != current else { return }
+            try await apply(new)
+            current = new
+        }
+        last = change
+        try await change.value
     }
 }

@@ -207,13 +207,16 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// Opens the review window of a recording, or brings it to the front.
     func review(_ id: UUID, isNew: Bool = false) {
         if let open = reviews[id] { return open.hosted.show() }
-        guard services != nil, let model = ReviewModel(id: id, library: self) else { return }
+        guard let services, let model = ReviewModel(id: id, library: self) else { return }
         let review = ReviewController(model: model, library: self, startsWithTitle: isNew)
         reviews[id] = review
         review.hosted.didClose = { [weak self] in
             self?.reviews[id] = nil
             model.close()
+            if self?.reviews.isEmpty == true { self?.services?.camera.comeBack() }
         }
+        // Not while the next one is starting: its camera would stay off.
+        if services.recording.phase == .notRecording { services.camera.stepAside() }
         review.hosted.show()
     }
 
@@ -265,8 +268,8 @@ final class LibraryCoordinator: FeatureCoordinator {
         let anyway = Prompt.Choice(title: "\(purpose.verb) Anyway")
         let choice = await prompt.ask(
             isSingle
-                ? "“\(first.title)” has separate microphone and system sound"
-                : "\(count) of these recordings have separate microphone and system sound",
+                ? "“\(first.title)” has separate sound from the microphone and the Mac"
+                : "\(count) of these recordings have separate sound from the microphone and the Mac",
             "Many players only play the first of the two. "
                 + (isSingle
                     ? "An exported copy has both mixed together."

@@ -4,7 +4,7 @@ import Observation
 import PlatformKit
 import SwiftUI
 
-/// Lets the teacher choose a display, a window or part of the screen. A click chooses at once, so closing the window
+/// Lets the teacher choose a display, a window, an area or the camera. A click chooses at once, so closing the window
 /// keeps the choice for ⌥⌘R.
 @MainActor
 @Observable
@@ -45,6 +45,15 @@ final class TargetPickerWindow {
     @ObservationIgnored private let settings: SettingsStore
     @ObservationIgnored private let recordedWindows: RecordedWindows
     let targets: RecordingTargets
+    /// The level of the chosen microphone. Runs only while the teacher can see it.
+    let meter = LevelMeterModel()
+    private(set) var isListening = false
+    @ObservationIgnored private var listening: Task<Void, Never>?
+    /// The picker is open, and not put away for selecting an area.
+    @ObservationIgnored private var isPresented = false
+    /// Another window covers the picker, it is on another desktop, or Chalkcast is hidden.
+    @ObservationIgnored private var isOutOfSight = false
+    @ObservationIgnored private var sightObserver: (any NSObjectProtocol)?
 
     init(services: AppServices?, recording: RecordingCoordinator) {
         self.services = services
@@ -52,7 +61,50 @@ final class TargetPickerWindow {
         settings = recording.settings
         recordedWindows = recording.recordedWindows
         targets = recording.targets
+        observeChanges(of: self) {
+            _ = $0.settings.microphoneChoice
+            _ = $0.services?.permissions.status(for: .microphone)
+        } then: {
+            $0.listen()
+        }
     }
+
+    // MARK: Microphone level
+
+    /// Starts or stops listening, whatever the moment asks for. Never asks for permission.
+    private func listen() {
+        listening?.cancel()
+        listening = nil
+        meter.reset()
+        isListening =
+            isPresented && !isOutOfSight && settings.recordsMicrophone
+            && services?.permissions.status(for: .microphone) == .granted
+        guard isListening, let levels = recording?.environment.microphoneLevels(settings.microphoneID) else { return }
+        listening = Task { [weak self] in
+            for await level in levels {
+                guard !Task.isCancelled else { return }
+                self?.meter.update(level)
+            }
+        }
+    }
+
+    private func watchSight(of panel: NSPanel) {
+        sightObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self, weak panel] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel else { return }
+                let isOutOfSight = !panel.occlusionState.contains(.visible)
+                guard isOutOfSight != self.isOutOfSight else { return }
+                self.isOutOfSight = isOutOfSight
+                self.listen()
+            }
+        }
+    }
+
+    // MARK: Window
 
     var region: SavedRegion? { settings.lastRegion }
 
@@ -74,6 +126,8 @@ final class TargetPickerWindow {
             panel.onCancel = { [weak self] in self?.close() }
             panel.center()
             self.panel = panel
+            isOutOfSight = false
+            watchSight(of: panel)
         }
         services.annotation.uncoverWindows()
         present()
@@ -84,13 +138,19 @@ final class TargetPickerWindow {
         guard let panel, let recording else { return }
         recording.environment.orderFront(panel)
         if panel.isVisible { panel.makeKey() }
+        isPresented = true
+        listen()
     }
 
     func close() {
         loading?.cancel()
         loading = nil
+        isPresented = false
+        listen()
         guard let panel else { return }
         self.panel = nil
+        if let sightObserver { NotificationCenter.default.removeObserver(sightObserver) }
+        sightObserver = nil
         thumbnails = [:]
         panel.close()
     }
@@ -173,6 +233,8 @@ final class TargetPickerWindow {
     func selectRegion() {
         guard let recording else { return }
         panel?.orderOut(nil)
+        isPresented = false
+        listen()
         recording.regionSelector.open(on: targets.displays, startingWith: region) { [weak self] chosen in
             guard let self else { return }
             if let chosen { choose(chosen) }
@@ -330,7 +392,7 @@ struct TargetPickerView: View {
                     .font(.system(size: 44, weight: .light))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                Text("Record only part of the screen, such as a slide without the rest of the window.")
+                Text("Record only an area of the screen, such as a slide without the rest of the window.")
                     .multilineTextAlignment(.center)
                     .foregroundStyle(.secondary)
                     .frame(width: 320)
@@ -344,6 +406,12 @@ struct TargetPickerView: View {
     private var footer: some View {
         HStack(spacing: 14) {
             MicrophonePicker(services: services, recording: recording).labelsHidden().frame(maxWidth: 210)
+                // Below the picker without making the row higher.
+                .overlay(alignment: .bottom) {
+                    if picker.isListening {
+                        LevelMeter(model: picker.meter).frame(height: 4).padding(.horizontal, 4).offset(y: 8)
+                    }
+                }
             QualityPicker(settings: services.settings).labelsHidden().frame(maxWidth: 170)
             Spacer()
             Button("Close") { picker.close() }.keyboardShortcut(.cancelAction)

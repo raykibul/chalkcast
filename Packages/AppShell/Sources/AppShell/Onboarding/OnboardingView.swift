@@ -69,6 +69,29 @@ struct OnboardingView: View {
                 shortcut(.toggleCamera, "Show your camera")
             }
             .padding(.top, 8)
+            ForEach(HotkeyAction.allCases.filter { services.hotkeys.isUsedBySystem($0) }) { clash($0) }
+        }
+        .onAppear { services.hotkeys.refreshSystemShortcuts() }
+    }
+
+    /// Says that macOS has the same shortcut, and offers another one.
+    @ViewBuilder private func clash(_ action: HotkeyAction) -> some View {
+        let hotkeys = services.hotkeys
+        if let keys = hotkeys.shortcutDescription(for: action), let other = hotkeys.alternativeDescription(for: action)
+        {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(
+                    action == .toggleDraw
+                        ? "\(keys) also shows and hides the Dock on this Mac." : "macOS also uses \(keys) on this Mac."
+                )
+                .fixedSize(horizontal: false, vertical: true)
+                Button("Use \(other) Instead") { hotkeys.useAlternative(for: action) }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.orange.opacity(0.1), in: .rect(cornerRadius: 8))
         }
     }
 
@@ -156,7 +179,8 @@ struct PermissionExplanation {
         symbol: "mic.fill",
         title: "Record your voice",
         reason: "Students hear you explain while you draw.",
-        privacy: "The microphone is on only while you record. Without it, your lessons have no voice.",
+        privacy:
+            "The microphone is on only while you record, and while you choose what to record, to show its level. Without it, your lessons have no voice.",
         button: "Allow Microphone…"
     )
     static let camera = PermissionExplanation(

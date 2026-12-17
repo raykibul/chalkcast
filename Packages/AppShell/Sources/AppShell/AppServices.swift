@@ -49,6 +49,8 @@ final class AppServices {
 
     private lazy var selfTestRunner = configuration.selfTestFolder.map { SelfTestRunner(services: self, folder: $0) }
     private(set) lazy var quitController = QuitController { [weak self] in
+        self?.recording.mayQuit() ?? true
+    } prepare: { [weak self] in
         await self?.prepareToQuit() ?? true
     } remind: { [weak self] in
         self?.questions.bringForward()
@@ -80,7 +82,8 @@ final class AppServices {
     }
 
     /// Always quit with this, never with `NSApp.terminate`; see `QuitController`.
-    func quit() { quitController.quit() }
+    /// With `reopening`, the app opens again afterwards.
+    func quit(reopening: Bool = false) { quitController.quit(reopening: reopening) }
 
     /// Asks every feature in turn; the first refusal ends it.
     func prepareToQuit() async -> Bool { await prepareToQuit(features) }

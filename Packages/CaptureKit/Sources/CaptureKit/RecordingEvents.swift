@@ -8,6 +8,8 @@ public enum RecordingEvent: Sendable, Equatable {
     /// Recorded time in seconds, pauses not counted, about four times a second.
     case duration(TimeInterval)
     case warning(RecordingWarning)
+    /// Where the recorded window is, from `prepare()` on and whenever that changes. Only for `CaptureTarget.window`.
+    case window(WindowPlace)
     /// Nothing more is recorded, and the file is being finalized, which takes longer for longer recordings. nil after
     /// `stop()`. With an error, recording ended by itself.
     case finishing(RecordingError?)
@@ -40,6 +42,10 @@ public enum RecordingWarning: Sendable, Equatable {
     case microphoneSilent
     /// The microphone is heard again after `microphoneSilent`.
     case microphoneSignalReturned
+    /// The picture can't be turned to where the recorded window is now, so the video may stand still.
+    case windowNotFollowed
+    /// The picture follows the window again after `windowNotFollowed`.
+    case windowFollowed
 }
 
 public enum RecordingError: Error, Sendable, Equatable {

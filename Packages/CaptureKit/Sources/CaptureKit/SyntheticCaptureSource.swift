@@ -65,6 +65,7 @@ public final class SyntheticCaptureSource: CaptureSource {
     private nonisolated(unsafe) var timer: (any DispatchSourceTimer)?
     private let manualTime = Mutex(CMTime(value: 1000, timescale: 1))
     private let visibleWindows = Mutex<[CGWindowID]>([])
+    private let microphone = Mutex<String?>(nil)
 
     public init(pace: Pace = .realTime, script: Script = Script()) {
         self.pace = pace
@@ -76,6 +77,9 @@ public final class SyntheticCaptureSource: CaptureSource {
     /// The list last passed to `start` or `updateVisibleWindows`.
     public var visibleWindowIDs: [CGWindowID] { visibleWindows.withLock { $0 } }
 
+    /// What was last passed to `start` or `useMicrophone`.
+    public var microphoneID: String? { microphone.withLock { $0 } }
+
     public func now() -> CMTime {
         isRealTime ? CMClockGetTime(CMClockGetHostTimeClock()) : manualTime.withLock { $0 }
     }
@@ -86,6 +90,7 @@ public final class SyntheticCaptureSource: CaptureSource {
     ) async throws -> CGSize {
         let size = configuration.preset.videoSize(for: script.screenSize)
         visibleWindows.withLock { $0 = configuration.visibleWindowIDs }
+        microphone.withLock { $0 = configuration.microphoneID }
         let start = now()
         queue.sync {
             generator = Generator(
@@ -127,6 +132,17 @@ public final class SyntheticCaptureSource: CaptureSource {
             generator.hasReplacedMicrophone = true
         }
     }
+
+    public func useMicrophone(_ id: String?) async throws {
+        try await useDefaultMicrophone()
+        microphone.withLock { $0 = id }
+    }
+
+    /// Reports a place of the recorded window.
+    public func moveWindow(to place: WindowPlace) { queue.sync { generator.handler?(.window(place)) } }
+
+    /// Reports whether the picture can be turned to where the recorded window is.
+    public func reportFollowingWindow(_ follows: Bool) { queue.sync { generator.handler?(.followsWindow(follows)) } }
 
     public func updateVisibleWindows(_ ids: [CGWindowID]) async throws { visibleWindows.withLock { $0 = ids } }
 

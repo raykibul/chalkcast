@@ -27,6 +27,10 @@ public struct HotkeyRecorderRow: View {
             }
             if manager.isUsedBySystem(action) {
                 Text("macOS also uses this shortcut, so it may not work").foregroundStyle(.orange)
+                if let alternative = manager.alternativeDescription(for: action) {
+                    Button("Use \(alternative) Instead") { manager.useAlternative(for: action) }
+                        .controlSize(.small)
+                }
             }
         }
     }

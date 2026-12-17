@@ -35,6 +35,8 @@ final class AnnotationCoordinator: FeatureCoordinator {
     @ObservationIgnored private let colorPicker: CustomColorPicker
     /// The mode to return to when a full-screen board closes.
     @ObservationIgnored private var modeBeforeBoard: AnnotationMode?
+    /// While recording, what viewers see. The whiteboard opens there.
+    @ObservationIgnored private(set) var recordedArea: RecordedArea?
     /// The last time `clear()` emptied other displays than the active one.
     private var clearedDisplays: ClearedDisplays?
 
@@ -128,6 +130,13 @@ final class AnnotationCoordinator: FeatureCoordinator {
         if mode == .draw { setMode(.pointer) }
     }
 
+    /// Takes drawings and whiteboard off the screen, for looking at a finished recording. Drawing again, or showing
+    /// them, brings them back.
+    func putAway() {
+        if whiteboard.isVisible { hideWhiteboard() }
+        setMode(.idle)
+    }
+
     /// Hiding the app takes the overlay away, so this is no longer draw mode, and the next shortcut starts it again.
     @objc private func appDidHide() {
         if mode == .draw { setMode(.pointer) }
@@ -137,6 +146,14 @@ final class AnnotationCoordinator: FeatureCoordinator {
 
     private func unhideApp() {
         if NSApplication.shared.isHidden { NSApplication.shared.unhideWithoutActivation() }
+    }
+
+    /// ⌘Q while drawing is meant for the app being taught, which does not have the keyboard then. It only ends drawing,
+    /// so that the next one gets there.
+    func leaveDrawMode() -> Bool {
+        guard mode == .draw else { return false }
+        uncoverWindows()
+        return true
     }
 
     /// Brings every window in line with the mode.
@@ -226,6 +243,7 @@ final class AnnotationCoordinator: FeatureCoordinator {
         panel.title = "Drawing overlay"
         panel.onMouseDown = { [weak self, weak surface] in if let surface { self?.activate(surface.controller) } }
         panel.onUndo = { [weak self] in self?.stepClearedDisplays(isRedo: $0) ?? false }
+        panel.onQuit = { [weak self] in self?.leaveDrawMode() ?? false }
         let canvas = CanvasLayerView(controller: surface.controller)
         canvas.onAction = { [weak self] action in if action == .exit { self?.setMode(.idle) } }
         panel.contentView = canvas
@@ -345,17 +363,41 @@ final class AnnotationCoordinator: FeatureCoordinator {
         if whiteboard.isVisible { hideWhiteboard() } else { showWhiteboard() }
     }
 
+    /// Viewers would not see a whiteboard on another display. One that is open moves to the recorded area.
+    func setRecordedArea(_ area: RecordedArea?) {
+        let moves = area?.displayUUID != recordedArea?.displayUUID
+        recordedArea = area
+        whiteboard.savesFrame = area == nil
+        guard moves, let area, whiteboard.isVisible, !whiteboard.isOn(area) else { return }
+        let mode = mode
+        showWhiteboard()
+        // Moving it must not start draw mode.
+        if mode != self.mode { setMode(mode) }
+    }
+
+    /// The area as if it were a display, so that a board in a window opens in the middle of it.
+    private var boardDisplay: Display? {
+        recordedArea.map { Display(id: $0.displayUUID, frame: $0.visibleFrame) } ?? Display.underPointer
+    }
+
     private func showWhiteboard() {
-        guard let display = Display.underPointer else { return }
+        guard let display = boardDisplay else { return }
         unhideApp()
         let isWindowed = settings.whiteboardIsWindowed
-        whiteboard.show(isWindowed ? .window : .fullScreen(displayID: display.id), on: display)
-        if let panel = whiteboard.panel { recordedWindows.add(panel) }
+        whiteboard.show(
+            isWindowed ? .window : .fullScreen(displayID: display.id),
+            on: isWindowed ? display : displays.first { $0.id == display.id } ?? display,
+            staysInside: recordedArea != nil
+        )
+        if let panel = whiteboard.panel {
+            recordedWindows.add(panel)
+            panel.onQuit = { [weak self] in self?.leaveDrawMode() ?? false }
+        }
         activate(whiteboard.controller)
         if isWindowed {
             applyMode()
         } else {
-            modeBeforeBoard = mode
+            modeBeforeBoard = modeBeforeBoard ?? mode
             setMode(.draw)
         }
     }

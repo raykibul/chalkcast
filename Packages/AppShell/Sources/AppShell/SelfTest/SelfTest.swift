@@ -29,8 +29,13 @@ final class SelfTest {
     /// Records whether `condition` becomes true in time.
     func check(_ name: String, within timeout: Duration = .seconds(3), until condition: () -> Bool) async {
         let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-        check(name, condition(), condition() ? "" : "not within \(timeout)")
+        var passed = condition()
+        while !passed, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            passed = condition()
+        }
+        // The answer that ended the wait counts. Asking again could give another one.
+        check(name, passed, passed ? "" : "not within \(timeout)")
     }
 
     /// Saves `<feature>-<name>.png`.

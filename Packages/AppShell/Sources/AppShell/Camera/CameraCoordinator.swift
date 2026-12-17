@@ -40,7 +40,8 @@ final class CameraCoordinator: FeatureCoordinator {
         settings: settings,
         recordedWindows: recordedWindows,
         displays: displays,
-        orderFront: orderFront
+        orderFront: orderFront,
+        notifications: screenNotifications
     )
     @ObservationIgnored private(set) lazy var access = CameraAccessWindow(
         services: services,
@@ -61,6 +62,8 @@ final class CameraCoordinator: FeatureCoordinator {
     @ObservationIgnored let recordedWindows: RecordedWindows
     @ObservationIgnored private let permissions: PermissionsManager
     @ObservationIgnored private let system: CameraSystem
+    /// Tells when displays change.
+    @ObservationIgnored private let screenNotifications: NotificationCenter
     @ObservationIgnored private let displays: @MainActor () -> [BubbleDisplay]
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
@@ -83,6 +86,8 @@ final class CameraCoordinator: FeatureCoordinator {
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
     /// Between `start` and `stop`.
     @ObservationIgnored private var isStarted = false
+    /// The bubble is off only because of a review window.
+    @ObservationIgnored private var returnsAfterReview = false
 
     /// Tests pass their own cameras and displays, and an `orderFront` that keeps windows off the screen.
     init(
@@ -90,8 +95,10 @@ final class CameraCoordinator: FeatureCoordinator {
         system: CameraSystem? = nil,
         displays: @escaping @MainActor () -> [BubbleDisplay] = BubbleDisplay.connected,
         sleepWatcher: SleepWatcher = SleepWatcher(),
-        orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() }
+        orderFront: @escaping @MainActor (NSWindow) -> Void = { $0.orderFrontRegardless() },
+        screenNotifications: NotificationCenter = .default
     ) {
+        self.screenNotifications = screenNotifications
         self.services = services
         configuration = services.configuration
         settings = services.settings
@@ -154,11 +161,26 @@ final class CameraCoordinator: FeatureCoordinator {
 
     // MARK: On and off
 
-    /// Shows or hides the bubble, as ⌥⌘C does.
+    /// Shows or hides the bubble, as its shortcut does.
     func toggle() {
         // It could not be seen, and the camera stays on in any case.
         guard !isFullFrame else { return }
+        returnsAfterReview = false
         if isOn { turnOff() } else { turnOn() }
+    }
+
+    /// Takes the bubble, which lies above all windows, away from a recording that is being reviewed.
+    func stepAside() {
+        guard isOn else { return }
+        returnsAfterReview = true
+        turnOff()
+    }
+
+    /// The review is over, or the next recording starts.
+    func comeBack() {
+        guard returnsAfterReview else { return }
+        returnsAfterReview = false
+        turnOn()
     }
 
     /// Shows the bubble, after asking for camera permission if that is needed.

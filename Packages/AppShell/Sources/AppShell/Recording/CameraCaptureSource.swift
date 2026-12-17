@@ -77,7 +77,7 @@ final class CameraCaptureSource: CaptureSource {
                 switch output {
                 case .microphone, .microphoneLost: handler(output)
                 case .stopped: handler(.microphoneLost)
-                case .video, .systemAudio: break
+                case .video, .systemAudio, .window, .followsWindow: break
                 }
             }
         }
@@ -117,6 +117,8 @@ final class CameraCaptureSource: CaptureSource {
     }
 
     func useDefaultMicrophone() async throws { try await microphone.useDefaultMicrophone() }
+
+    func useMicrophone(_ id: String?) async throws { try await microphone.useMicrophone(id) }
 
     /// On the pipeline's queue.
     private func receive(_ frame: CameraFrame) {

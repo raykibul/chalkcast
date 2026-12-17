@@ -16,6 +16,10 @@ public enum CaptureOutput: Sendable {
     case microphone(CapturedSample)
     /// The microphone in use went away. The session answers with `useDefaultMicrophone()`.
     case microphoneLost
+    /// The recorded window was found, moved, resized, hidden or shown again. Only for `CaptureTarget.window`.
+    case window(WindowPlace)
+    /// False when the picture could not be turned to where the window is now for a second, and true when it is again.
+    case followsWindow(Bool)
     /// Capture ended by itself; nothing follows.
     case stopped(RecordingError)
 }
@@ -41,6 +45,10 @@ public protocol CaptureSource: Sendable {
     /// Moves microphone capture to the system default device. Throws when there is none.
     func useDefaultMicrophone() async throws
 
+    /// Moves microphone capture to another device, or to the system default for nil. Throws when the source can't; the
+    /// microphone in use then stays.
+    func useMicrophone(_ id: String?) async throws
+
     /// Replaces the list of this app's windows that are in the video. Calls made before or during `start` must not get
     /// lost, and of overlapping calls the latest list must win.
     func updateVisibleWindows(_ ids: [CGWindowID]) async throws
@@ -48,5 +56,9 @@ public protocol CaptureSource: Sendable {
 
 extension CaptureSource {
     public var isRealTime: Bool { true }
+    public func useMicrophone(_ id: String?) async throws {
+        guard id == nil else { throw RecordingError.noMicrophone }
+        try await useDefaultMicrophone()
+    }
     public func updateVisibleWindows(_ ids: [CGWindowID]) async throws {}
 }

@@ -50,7 +50,7 @@ struct RecordingControls: View {
         } icon: {
             Image(systemName: "stop.circle.fill").foregroundStyle(.red).font(.system(size: 18))
         }
-        ControlBarButton(isPaused ? "Continue recording" : "Pause", hint: hint(.togglePause)) {
+        ControlBarButton(isPaused ? "Resume" : "Pause", hint: hint(.togglePause)) {
             recording.togglePause()
         } icon: {
             Image(systemName: isPaused ? "play.fill" : "pause.fill")
@@ -60,7 +60,7 @@ struct RecordingControls: View {
             limitMinutes: services.settings.timeLimitMinutes,
             isPaused: isPaused
         )
-        if recording.recordsMicrophone {
+        if recording.recordsMicrophone, services.settings.recordsMicrophone {
             LevelMeter(model: recording.meter).frame(width: 44, height: 5).padding(.horizontal, 6)
         }
         if let problem = recording.problems.last {

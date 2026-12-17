@@ -25,6 +25,14 @@ struct AnnotationControls: View {
 private struct ModeButtons: View {
     let services: AppServices
 
+    static func visibilityTitle(_ mode: AnnotationMode) -> String {
+        switch mode {
+        case .idle: "Show drawings"
+        case .pointer: "Hide drawings"
+        case .draw: "Stop and hide drawings"
+        }
+    }
+
     var body: some View {
         let annotation = services.annotation
         let shortcut = services.hotkeys.shortcutDescription(for: .toggleDraw)
@@ -37,7 +45,7 @@ private struct ModeButtons: View {
             annotation.setMode(.pointer)
         }
         ControlBarButton(
-            annotation.mode == .idle ? "Show drawings" : "Hide drawings",
+            Self.visibilityTitle(annotation.mode),
             systemImage: annotation.mode == .idle ? "eye.slash" : "eye",
             hint: annotation.mode == .draw ? "Esc" : nil
         ) {

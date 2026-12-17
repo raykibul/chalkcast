@@ -58,6 +58,25 @@ public final class MicrophoneCaptureSource: NSObject, CaptureSource, @unchecked 
         }
     }
 
+    /// Goes on with the one in use if the other can't be opened.
+    public func useMicrophone(_ id: String?) async throws {
+        try await onControl {
+            guard !self.isStopped, self.handler != nil else { throw RecordingError.invalidState }
+            guard let new = MicrophoneDevices.current(id: id)?.id else { throw RecordingError.noMicrophone }
+            let old = self.deviceID
+            guard new != old else { return }
+            self.close()
+            do {
+                try self.open(new)
+            } catch {
+                if let old {
+                    do { try self.open(old) } catch { self.handler?(.microphoneLost) }
+                }
+                throw error
+            }
+        }
+    }
+
     private func onControl(_ work: @escaping @Sendable () throws -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             control.async { continuation.resume(with: Result(catching: work)) }

@@ -144,6 +144,8 @@ final class CameraFixture {
     /// Stand in for the Mac's notifications about sleep and the screen lock.
     let workspace = NotificationCenter()
     let session = NotificationCenter()
+    /// Every fixture has its own, or tests that run at the same time would move each other's bubbles.
+    let screens = NotificationCenter()
     var isLocked = false
     let hardware = FakeHardware()
     let permissions: FakePermissions
@@ -154,7 +156,8 @@ final class CameraFixture {
         system: hardware.system(needsPermission: true),
         displays: { [unowned self] in displays },
         sleepWatcher: SleepWatcher(workspace: workspace, session: session) { [unowned self] in isLocked },
-        orderFront: { _ in }
+        orderFront: { _ in },
+        screenNotifications: screens
     )
 
     var settings: SettingsStore { services.settings }
@@ -171,6 +174,10 @@ final class CameraFixture {
     }
 
     func finish() { camera.stop() }
+
+    func changeDisplays() {
+        screens.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
 
     func show() async {
         camera.turnOn()
@@ -673,8 +680,59 @@ final class CameraFixture {
         fixture.settings.sizeChoice = .small
         #expect(await eventually { fixture.bubble.panel.frame.height == 140 })
         fixture.settings.shapeChoice = .roundedRect
-        #expect(await eventually { fixture.bubble.panel.frame.width > 200 })
-        #expect(fixture.bubble.picture.shape == .roundedRect)
+        #expect(await eventually { fixture.bubble.picture.shape == .roundedRect })
+        #expect(fixture.bubble.panel.frame.width > 200)
+    }
+
+    /// Settings are followed one turn later. The Dock or a display may change, or the bubble come back, before that.
+    @Test func aSizeChosenRightBeforeTheDisplaysChangeIsNotLost() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        await fixture.show()
+        fixture.bubble.move(to: .topLeft)
+        fixture.settings.sizeChoice = .small
+        fixture.settings.shapeChoice = .roundedRect
+        fixture.changeDisplays()
+        #expect(fixture.settings.sizeChoice == .small)
+        #expect(fixture.bubble.panel.frame.height == 140 && fixture.bubble.picture.shape == .roundedRect)
+
+        fixture.bubble.hide()
+        fixture.settings.sizeChoice = .large
+        fixture.bubble.show(fixture.camera.pipeline)
+        #expect(fixture.settings.sizeChoice == .large && fixture.bubble.panel.frame.height == 320)
+    }
+
+    @Test func theBubbleStaysInTheRecordedAreaAndGoesBack() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        fixture.displays = [CameraFixture.laptop, CameraFixture.projector]
+        await fixture.show()
+        fixture.bubble.move(to: .topLeft)
+        fixture.settings.sizeChoice = .small
+        #expect(await eventually { fixture.bubble.panel.frame.height == 140 })
+        let home = fixture.bubble.panel.frame
+        var area = RecordedArea(
+            displayUUID: "projector",
+            frame: CGRect(x: -1800, y: 200, width: 800, height: 600),
+            visibleFrame: CGRect(x: -1800, y: 200, width: 800, height: 600),
+            isWholeDisplay: false
+        )
+        #expect(fixture.bubble.stay(in: area))
+        #expect(area.frame.contains(fixture.bubble.panel.frame) && fixture.bubble.panel.frame.height == 140)
+        // It can be moved within the area, and follows a window that moves.
+        await fixture.drag(by: CGSize(width: 3000, height: 0))
+        #expect(area.frame.contains(fixture.bubble.panel.frame))
+        area.frame.origin.y += 100
+        area.visibleFrame = area.frame
+        #expect(fixture.bubble.stay(in: area))
+        #expect(area.frame.contains(fixture.bubble.panel.frame))
+        #expect(fixture.settings.bubblePlacements.map(\.displayUUID) == ["laptop"], "only for this recording")
+        #expect(fixture.bubble.stay(in: nil))
+        #expect(fixture.bubble.panel.frame == home)
+        area.frame.size = CGSize(width: 150, height: 100)
+        area.visibleFrame = area.frame
+        #expect(!fixture.bubble.stay(in: area))
+        #expect(fixture.bubble.panel.frame == home)
     }
 
     @Test func everyDisplayRemembersItsOwnSizeAndPlace() async throws {
@@ -692,12 +750,12 @@ final class CameraFixture {
         #expect(await eventually { fixture.bubble.panel.frame.height == 140 })
 
         fixture.displays = [CameraFixture.laptop]
-        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        fixture.changeDisplays()
         #expect(fixture.bubble.panel.frame == CGRect(x: 1440 - 24 - 320, y: 870 - 24 - 320, width: 320, height: 320))
         #expect(fixture.settings.sizeChoice == .large)
 
         fixture.displays = [CameraFixture.laptop, CameraFixture.projector]
-        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        fixture.changeDisplays()
         #expect(fixture.bubble.panel.frame.maxX < 0 && fixture.bubble.panel.frame.height == 140)
     }
 

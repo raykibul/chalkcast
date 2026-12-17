@@ -74,6 +74,7 @@ public actor RecordingSession {
     private var lastMicrophoneSignal: CMTime?
     private var hasWarnedAboutSilence = false
     private var isReplacingMicrophone = false
+    private var isMicrophoneMuted = false
     private var loudestPeak: Float = 0
     private var lastLevelEvent = CMTime.negativeInfinity
 
@@ -218,6 +219,29 @@ public actor RecordingSession {
         try await source.updateVisibleWindows(ids)
     }
 
+    /// Goes on with another microphone, or with the system default for nil. Throws when there is no microphone track or
+    /// the source can't switch; the microphone in use then stays.
+    public func useMicrophone(_ id: String?) async throws {
+        guard configuration.capturesMicrophone, !isReplacingMicrophone else { throw RecordingError.noMicrophone }
+        isReplacingMicrophone = true
+        // The pause while switching is not a loss.
+        lastMicrophoneSample = nil
+        defer {
+            isReplacingMicrophone = false
+            lastMicrophoneSignal = lastMicrophoneSignal.map { _ in source.now() }
+        }
+        try await source.useMicrophone(id)
+    }
+
+    /// Records silence instead of the microphone.
+    public func setMicrophoneMuted(_ isMuted: Bool) {
+        guard configuration.capturesMicrophone, isMuted != isMicrophoneMuted else { return }
+        isMicrophoneMuted = isMuted
+        lastMicrophoneSignal = lastMicrophoneSignal.map { _ in source.now() }
+        hasWarnedAboutSilence = false
+        if isMuted { eventSink.yield(.level(AudioLevel(rms: 0, peak: 0))) }
+    }
+
     private var endError: RecordingError? {
         if case .ended(let error) = state { error } else { nil }
     }
@@ -260,6 +284,10 @@ public actor RecordingSession {
         case .microphone(let sample):
             let time = sample.buffer.presentationTimeStamp
             guard time.isNumeric, let samples = microphoneNormalizer.convert(sample.buffer) else { return }
+            guard !isMicrophoneMuted else {
+                lastMicrophoneSample = time
+                return tickIfDue(at: time)
+            }
             meter(samples, at: time)
             writer?.appendMicrophone(samples, at: time, on: timeline)
             tickIfDue(at: time)
@@ -270,6 +298,10 @@ public actor RecordingSession {
             tickIfDue(at: time)
         case .microphoneLost:
             replaceMicrophone()
+        case .window(let place):
+            eventSink.yield(.window(place))
+        case .followsWindow(let follows):
+            eventSink.yield(.warning(follows ? .windowFollowed : .windowNotFollowed))
         case .stopped(let error):
             captureEnded(error)
         }
@@ -432,7 +464,7 @@ public actor RecordingSession {
             // It delivered sound and then stopped, without the system saying why.
             replaceMicrophone()
         }
-        if let last = lastMicrophoneSignal, !hasWarnedAboutSilence, (now - last).seconds >= 10 {
+        if let last = lastMicrophoneSignal, !hasWarnedAboutSilence, !isMicrophoneMuted, (now - last).seconds >= 10 {
             hasWarnedAboutSilence = true
             eventSink.yield(.warning(.microphoneSilent))
         }
