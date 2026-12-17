@@ -17,6 +17,7 @@ struct CameraMenuSection: View {
             MirrorToggle(settings: services.settings)
             Divider()
             BackgroundModePicker(settings: services.settings)
+            if services.settings.backgroundMode == .remove { OutlinePicker(settings: services.settings) }
             BubbleShapePicker(settings: services.settings)
             BubbleSizePicker(settings: services.settings)
             Menu("Move To") {

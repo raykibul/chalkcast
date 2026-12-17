@@ -25,6 +25,7 @@ final class EffectCompositor {
         _ picture: CVPixelBuffer,
         mask: CVPixelBuffer?,
         effect: BackgroundEffect,
+        outline: PersonOutline? = nil,
         mirrored: Bool
     ) -> CVPixelBuffer? {
         let width = CVPixelBufferGetWidth(picture)
@@ -38,7 +39,7 @@ final class EffectCompositor {
         if effect.needsMask {
             var person = mask.map { Self.refine($0, for: bounds) } ?? CIImage(color: .black).cropped(to: bounds)
             if mirrored { person = person.oriented(.upMirrored) }
-            result = composite(camera, person: person, effect: effect, bounds: bounds)
+            result = composite(camera, person: person, effect: effect, outline: outline, bounds: bounds)
         } else {
             result = camera
         }
@@ -56,13 +57,20 @@ final class EffectCompositor {
         return output
     }
 
-    private func composite(_ camera: CIImage, person: CIImage, effect: BackgroundEffect, bounds: CGRect) -> CIImage {
+    private func composite(
+        _ camera: CIImage,
+        person: CIImage,
+        effect: BackgroundEffect,
+        outline: PersonOutline?,
+        bounds: CGRect
+    ) -> CIImage {
         let behind: CIImage
         switch effect {
         case .none:
             return camera
         case .remove:
-            behind = CIImage.clear.cropped(to: bounds)
+            behind =
+                outline.map { Self.draw($0, around: person, bounds: bounds) } ?? CIImage.clear.cropped(to: bounds)
         case .blur(let strength):
             behind = Self.blurredRoom(camera, person: person, strength: strength, bounds: bounds)
         case .replace(.color(let red, let green, let blue)):
@@ -78,6 +86,31 @@ final class EffectCompositor {
         return blend.outputImage ?? CIImage.clear.cropped(to: bounds)
     }
 
+    /// The border alone, to go behind the person. Where the frame cuts the person off there is none, because the mask
+    /// continues beyond it.
+    private static func draw(_ outline: PersonOutline, around person: CIImage, bounds: CGRect) -> CIImage {
+        // A blurred mask falls off evenly around the person. Cutting it off low gives a wider shape with smooth, round
+        // corners, which also hides small flaws of the mask.
+        let (sigma, low, high) =
+            switch outline.style {
+            case .line: (0.0075, 0.08, 0.2)
+            case .glow: (0.028, 0.02, 0.6)
+            }
+        let soft = person.clampedToExtent().applyingGaussianBlur(sigma: Double(bounds.height) * sigma)
+        let color = CIColor(
+            red: outline.red,
+            green: outline.green,
+            blue: outline.blue,
+            alpha: 1,
+            colorSpace: PixelBuffers.sRGB
+        )
+        let blend = CIFilter.blendWithRedMask()
+        blend.inputImage = CIImage(color: color ?? .white).cropped(to: bounds)
+        blend.backgroundImage = CIImage.clear.cropped(to: bounds)
+        blend.maskImage = stretch(soft, from: low, to: high).cropped(to: bounds)
+        return blend.outputImage ?? CIImage.clear.cropped(to: bounds)
+    }
+
     /// Scales the mask to the frame, softens its edge, and pulls it slightly inward so the outline does not carry a rim
     /// of the old background.
     static func refine(_ mask: CVPixelBuffer, for bounds: CGRect) -> CIImage {
@@ -88,10 +121,14 @@ final class EffectCompositor {
         )
         // Clamping first keeps a person cut off by the frame solid up to the border.
         let soft = scaled.clampedToExtent().applyingGaussianBlur(sigma: Double(bounds.height) * 0.003)
+        return stretch(soft, from: 0.25, to: 0.85).cropped(to: bounds)
+    }
+
+    /// Makes `low` and everything below it 0, and `high` and everything above it 1.
+    private static func stretch(_ mask: CIImage, from low: Double, to high: Double) -> CIImage {
         let levels = CIFilter.colorMatrix()
-        let (low, high) = (0.25, 0.85)
         let gain = 1 / (high - low)
-        levels.inputImage = soft
+        levels.inputImage = mask
         levels.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
         levels.gVector = CIVector(x: gain, y: 0, z: 0, w: 0)
         levels.bVector = CIVector(x: gain, y: 0, z: 0, w: 0)
@@ -99,7 +136,7 @@ final class EffectCompositor {
         levels.biasVector = CIVector(x: -low * gain, y: -low * gain, z: -low * gain, w: 1)
         let clamp = CIFilter.colorClamp()
         clamp.inputImage = levels.outputImage
-        return (clamp.outputImage ?? soft).cropped(to: bounds)
+        return clamp.outputImage ?? mask
     }
 
     /// Blurs the room without the person in it. A plain blur would smear skin, hair and clothes into a halo around the

@@ -60,6 +60,11 @@ enum SettingKeys {
         "backgroundReplacement",
         .color(SettingsColor(red: 0.16, green: 0.32, blue: 0.27))
     )
+    static let cameraOutline = SettingKey<String>.plain("cameraOutline", "none")
+    static let cameraOutlineColor = SettingKey<SettingsColor>.json(
+        "cameraOutlineColor",
+        SettingsColor(red: 1, green: 1, blue: 1)
+    ) { $0.isValid ? $0 : SettingsColor(red: 1, green: 1, blue: 1) }
     static let bubbleShape = SettingKey<String>.plain("bubbleShape", "circle")
     static let bubbleSize = SettingKey<String>.plain("bubbleSize", "medium")
     static let bubbleCustomHeight = SettingKey<Double?>.optional("bubbleCustomHeight") {

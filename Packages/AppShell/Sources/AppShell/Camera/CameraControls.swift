@@ -57,6 +57,12 @@ struct CameraOptions: View {
                 case .none, .remove: EmptyView()
                 }
             }
+            if settings.backgroundMode == .remove {
+                group("Outline Around You") {
+                    OutlinePicker(settings: settings).filledSegments()
+                    if settings.outlineChoice != nil { OutlineColorPicker(settings: settings) }
+                }
+            }
             group("Shape") { BubbleShapePicker(settings: settings).filledSegments() }
             group("Size") { BubbleSizePicker(settings: settings).filledSegments() }
         }

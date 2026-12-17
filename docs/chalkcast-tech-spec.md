@@ -110,6 +110,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 | C9 | Camera-only recording mode | P1 | Full-frame camera, no screen |
 | C10 | Hide bubble during recording with a shortcut | P1 | |
 | C11 | Edge smoothing and light correction | P2 | |
+| C12 | Outline around the person when the background is removed | P1 | Line or glow, in six colors; off by default |
 
 ### 2.4 Library and review
 

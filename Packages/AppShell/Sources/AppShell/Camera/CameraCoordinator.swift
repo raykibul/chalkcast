@@ -394,6 +394,10 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func applyEffect() {
         pipeline.isMirrored = settings.mirrorsCamera
+        pipeline.outline = settings.outlineChoice.map {
+            let color = settings.cameraOutlineColor
+            return PersonOutline(style: $0, red: color.red, green: color.green, blue: color.blue)
+        }
         loadOwnPicture()
         pipeline.effect =
             switch settings.backgroundMode {

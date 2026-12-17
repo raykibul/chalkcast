@@ -5,6 +5,7 @@ import Foundation
 final class FrameProcessor {
     struct Settings: Equatable, Sendable {
         var effect: BackgroundEffect = .none
+        var outline: PersonOutline?
         var isMirrored = false
         var quality: SegmentationQuality = .automatic
         var maskInterval: MaskInterval = .everySecondFrame
@@ -88,6 +89,7 @@ final class FrameProcessor {
             picture,
             mask: smoother.mask,
             effect: settings.effect,
+            outline: settings.outline,
             mirrored: settings.isMirrored
         )
         let duration = now() - start

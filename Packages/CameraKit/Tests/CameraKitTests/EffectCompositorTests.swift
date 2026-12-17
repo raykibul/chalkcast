@@ -20,9 +20,10 @@ struct EffectCompositorTests {
         _ effect: BackgroundEffect,
         scene: CVPixelBuffer = makeScene(),
         mask: CVPixelBuffer? = makeMask(),
+        outline: PersonOutline? = nil,
         mirrored: Bool = false
     ) throws -> CVPixelBuffer {
-        try #require(compositor.render(scene, mask: mask, effect: effect, mirrored: mirrored))
+        try #require(compositor.render(scene, mask: mask, effect: effect, outline: outline, mirrored: mirrored))
     }
 
     @Test func noneKeepsThePicture() throws {
@@ -58,6 +59,51 @@ struct EffectCompositorTests {
             if (20...235).contains(value.alpha) { edgePixels += 1 }
         }
         #expect(edgePixels >= 4, "the edge should be soft")
+    }
+
+    @Test func aLineFollowsThePersonAndEndsWithTheFrame() throws {
+        // As the camera delivers it: the line is 5 to 6 pixels wide.
+        func isPerson(_ x: Int, _ y: Int) -> Bool { (400..<800).contains(x) && y >= 200 }
+        let scene = picture(width: 1280, height: 720) { isPerson($0, $1) ? person : room }
+        let mask = maskBuffer(width: 1280, height: 720) { isPerson($0, $1) ? 255 : 0 }
+        let blue = Pixel(red: 0, green: 0, blue: 255)
+        let line = PersonOutline(style: .line, red: 0, green: 0, blue: 1)
+        let result = try render(.remove, scene: scene, mask: mask, outline: line)
+        for (x, y) in [(397, 500), (802, 500), (600, 197), (397, 719)] {
+            #expect(pixel(result, x, y).isClose(to: blue, tolerance: 12), "line at \(x), \(y)")
+        }
+        for (x, y) in [(600, 450), (410, 500), (600, 719)] { #expect(pixel(result, x, y).isClose(to: person)) }
+        for (x, y) in [(380, 500), (820, 500), (600, 180), (5, 5)] { #expect(pixel(result, x, y) == .clear) }
+        // The green room shows in no more than the one soft pixel that the cut-out always has.
+        for x in 380..<399 {
+            let value = pixel(result, x, 500)
+            #expect(value.green < 50 && max(value.red, value.green, value.blue) <= value.alpha + 1, "\(x): \(value)")
+        }
+    }
+
+    @Test func aGlowFadesOutward() throws {
+        func isPerson(_ x: Int, _ y: Int) -> Bool { (400..<800).contains(x) && y >= 200 }
+        let scene = picture(width: 1280, height: 720) { isPerson($0, $1) ? person : room }
+        let mask = maskBuffer(width: 1280, height: 720) { isPerson($0, $1) ? 255 : 0 }
+        let glow = PersonOutline(style: .glow, red: 1, green: 1, blue: 1)
+        let result = try render(.remove, scene: scene, mask: mask, outline: glow)
+        let alphas = [396, 385, 375, 365].map { pixel(result, $0, 500).alpha }
+        #expect(alphas == alphas.sorted(by: >) && Set(alphas).count == 4)
+        #expect(alphas[0] > 150 && alphas[3] < 60)
+        #expect(pixel(result, 300, 500) == .clear)
+        #expect(pixel(result, 600, 450).isClose(to: person))
+    }
+
+    @Test func anOutlineNeedsAPersonAndARemovedBackground() throws {
+        let line = PersonOutline(style: .line, red: 1, green: 1, blue: 1)
+        for mask in [nil, maskBuffer { _, _ in 0 }] {
+            let result = try render(.remove, mask: mask, outline: line)
+            for (x, y) in [(5, 5), (160, 120), (319, 179)] { #expect(pixel(result, x, y) == .clear) }
+        }
+        let replaced = BackgroundEffect.replace(.color(red: 0, green: 0, blue: 1))
+        for x in stride(from: 0, to: 320, by: 3) {
+            #expect(pixel(try render(replaced, outline: line), x, 120) == pixel(try render(replaced), x, 120))
+        }
     }
 
     @Test func aRecycledBufferKeepsNothingOfTheFrameBefore() throws {

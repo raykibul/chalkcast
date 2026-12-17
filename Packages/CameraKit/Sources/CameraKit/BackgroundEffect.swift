@@ -20,6 +20,29 @@ public enum BackgroundEffect: Sendable, Equatable {
     }
 }
 
+/// A border around the person, drawn when the background is removed.
+public struct PersonOutline: Sendable, Equatable {
+    public enum Style: String, CaseIterable, Sendable {
+        /// An even line, like the white border of a sticker.
+        case line
+        /// Light that fades outward.
+        case glow
+    }
+
+    public var style: Style
+    /// sRGB, 0 to 1.
+    public var red: Double
+    public var green: Double
+    public var blue: Double
+
+    public init(style: Style, red: Double, green: Double, blue: Double) {
+        self.style = style
+        self.red = red
+        self.green = green
+        self.blue = blue
+    }
+}
+
 /// What `BackgroundEffect.replace` shows behind the person.
 public enum BackgroundReplacement: Sendable, Equatable {
     /// An opaque color; components are sRGB, 0 to 1.

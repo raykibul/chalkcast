@@ -56,7 +56,8 @@ public struct BubblePlacement: Codable, Hashable, Sendable {
     /// `CGDisplayCreateUUIDFromDisplayID` as a string; display ids change between restarts. Nil = main display.
     public var displayUUID: String?
     /// The bubble's center as a fraction of the display's visible frame, so that it survives a change of
-    /// resolution: 0 to 1, or -1 to 2 for one that is partly off the screen. The unit and axis direction are AppKit's: (0, 0) is the bottom left.
+    /// resolution: 0 to 1, or -1 to 2 for one that is partly off the screen. The unit and axis direction are AppKit's:
+    /// (0, 0) is the bottom left.
     public var center: CGPoint
     /// Raw value of CameraKit's `BubbleCorner` if the bubble sits in one. Goes before `center`.
     public var corner: String?

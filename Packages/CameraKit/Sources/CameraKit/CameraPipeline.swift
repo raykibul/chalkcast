@@ -95,6 +95,12 @@ public final class CameraPipeline: Sendable {
         set { state.withLock { $0.settings.effect = newValue } }
     }
 
+    /// A border around the person. Only drawn with `BackgroundEffect.remove`.
+    public var outline: PersonOutline? {
+        get { state.withLock { $0.settings.outline } }
+        set { state.withLock { $0.settings.outline = newValue } }
+    }
+
     /// Flips the presenter left to right. Replacement backgrounds are not flipped. Applies to every consumer, so the
     /// bubble and a camera-only recording always match. Off by default: what a teacher holds up reads correctly.
     public var isMirrored: Bool {

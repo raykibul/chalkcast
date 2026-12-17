@@ -17,6 +17,7 @@ struct SettingsStoreTests {
         "countdown", "qualityPreset", "videoCodec",
         "showsCursor", "highlightsClicks", "recordsSystemAudio", "recordsMicrophone", "microphoneID",
         "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
+        "cameraOutline", "cameraOutlineColor",
         "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePlacements", "mirrorsCamera", "libraryFolder",
         "showsControlBar", "controlBarPosition", "showsInDock", "librarySort",
         "hasCompletedOnboarding",
@@ -47,6 +48,8 @@ struct SettingsStoreTests {
         #expect(store.cameraID == nil)
         #expect(store.backgroundMode == .none)
         #expect(store.blurStrength == 0.5)
+        #expect(store.cameraOutline == "none")
+        #expect(store.cameraOutlineColor == SettingsColor(red: 1, green: 1, blue: 1))
         #expect(store.bubbleShape == "circle")
         #expect(store.bubbleSize == "medium")
         #expect(store.bubbleCustomHeight == nil)
@@ -117,6 +120,8 @@ struct SettingsStoreTests {
         store.backgroundMode = .replace
         store.blurStrength = 0.8
         store.backgroundReplacement = .image(URL(filePath: "/tmp/board.png"))
+        store.cameraOutline = "glow"
+        store.cameraOutlineColor = green
         store.bubbleShape = "roundedRect"
         store.bubbleSize = "large"
         store.bubbleCustomHeight = 222
@@ -150,6 +155,8 @@ struct SettingsStoreTests {
         #expect(next.backgroundMode == .replace)
         #expect(next.blurStrength == 0.8)
         #expect(next.backgroundReplacement == .image(URL(filePath: "/tmp/board.png")))
+        #expect(next.cameraOutline == "glow")
+        #expect(next.cameraOutlineColor == green)
         #expect(next.bubbleShape == "roundedRect")
         #expect(next.bubbleSize == "large")
         #expect(next.bubbleCustomHeight == 222)

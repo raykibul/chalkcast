@@ -27,7 +27,12 @@ struct CameraSettingsPane: View {
                     switch settings.backgroundMode {
                     case .blur: BlurStrengthSlider(camera: camera, settings: settings)
                     case .replace: ReplacementPicker(camera: camera, settings: settings)
-                    case .none, .remove: EmptyView()
+                    case .remove:
+                        OutlinePicker(settings: settings).pickerStyle(.segmented)
+                        if settings.outlineChoice != nil {
+                            LabeledContent("Outline color") { OutlineColorPicker(settings: settings) }
+                        }
+                    case .none: EmptyView()
                     }
                 }
                 Section {

@@ -222,6 +222,18 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.backgroundReplacement, \.backgroundReplacement) }
     }
 
+    /// Raw value of CameraKit's `PersonOutline.Style`, or "none". Drawn with `BackgroundMode.remove`.
+    public var cameraOutline: String {
+        get { read(SettingKeys.cameraOutline, \.cameraOutline) }
+        set { store(newValue, SettingKeys.cameraOutline, \.cameraOutline) }
+    }
+
+    /// Kept while there is no outline.
+    public var cameraOutlineColor: SettingsColor {
+        get { read(SettingKeys.cameraOutlineColor, \.cameraOutlineColor) }
+        set { store(newValue, SettingKeys.cameraOutlineColor, \.cameraOutlineColor) }
+    }
+
     /// Raw value of CameraKit's `BubbleShape`.
     public var bubbleShape: String {
         get { read(SettingKeys.bubbleShape, \.bubbleShape) }

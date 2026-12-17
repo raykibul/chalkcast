@@ -543,6 +543,12 @@ final class CameraFixture {
         #expect(await eventually { pipeline.effect == .replace(.builtIn(.bookshelf)) })
         settings.backgroundMode = .remove
         #expect(await eventually { pipeline.effect == .remove })
+        #expect(pipeline.outline == nil)
+        settings.outlineChoice = .glow
+        settings.cameraOutlineColor = SettingsColor(red: 0, green: 1, blue: 0)
+        #expect(await eventually { pipeline.outline == PersonOutline(style: .glow, red: 0, green: 1, blue: 0) })
+        settings.outlineChoice = nil
+        #expect(await eventually { pipeline.outline == nil })
     }
 
     @Test func theOwnPictureIsCopiedAndAMissingOneNeverShowsTheRoom() async throws {

@@ -54,6 +54,31 @@ extension BubbleCorner {
     }
 }
 
+extension PersonOutline.Style {
+    var title: String {
+        switch self {
+        case .line: "Line"
+        case .glow: "Glow"
+        }
+    }
+}
+
+/// The colors offered for the outline.
+enum OutlineColor: String, CaseIterable {
+    case white, yellow, green, blue, purple, pink
+
+    var color: SettingsColor {
+        switch self {
+        case .white: .init(red: 1, green: 1, blue: 1)
+        case .yellow: .init(red: 1, green: 0.8, blue: 0.2)
+        case .green: .init(red: 0.2, green: 0.85, blue: 0.45)
+        case .blue: .init(red: 0.25, green: 0.6, blue: 1)
+        case .purple: .init(red: 0.66, green: 0.4, blue: 1)
+        case .pink: .init(red: 1, green: 0.35, blue: 0.6)
+        }
+    }
+}
+
 extension BuiltInBackground {
     var title: String {
         switch self {
@@ -86,6 +111,12 @@ extension SettingsStore {
         }
     }
 
+    /// Nil for no outline.
+    var outlineChoice: PersonOutline.Style? {
+        get { PersonOutline.Style(rawValue: cameraOutline) }
+        set { cameraOutline = newValue?.rawValue ?? "none" }
+    }
+
     /// The color in use, or the one to start with.
     var replacementColor: SettingsColor {
         if case .color(let color) = backgroundReplacement { color } else { .init(red: 0.16, green: 0.32, blue: 0.27) }
@@ -98,6 +129,49 @@ struct BackgroundModePicker: View {
     var body: some View {
         Picker("Background", selection: $settings.backgroundMode) {
             ForEach(BackgroundMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+    }
+}
+
+/// The border around a person whose background is removed.
+struct OutlinePicker: View {
+    @Bindable var settings: SettingsStore
+
+    var body: some View {
+        Picker("Outline", selection: $settings.outlineChoice) {
+            Text("None").tag(PersonOutline.Style?.none)
+            ForEach(PersonOutline.Style.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+        }
+    }
+}
+
+struct OutlineColorPicker: View {
+    let settings: SettingsStore
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(OutlineColor.allCases, id: \.self) { choice in
+                let isSelected = settings.cameraOutlineColor == choice.color
+                Button {
+                    settings.cameraOutlineColor = choice.color
+                } label: {
+                    Circle()
+                        .fill(Color(cgColor: choice.color.cgColor))
+                        .overlay { Circle().strokeBorder(.separator) }
+                        .frame(width: 20, height: 20)
+                        .padding(3)
+                        .overlay {
+                            if isSelected {
+                                Circle().strokeBorder(Color(nsColor: .controlAccentColor), lineWidth: 2)
+                            }
+                        }
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .help(choice.rawValue.capitalized)
+                .accessibilityLabel("\(choice.rawValue.capitalized) outline")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
         }
     }
 }
