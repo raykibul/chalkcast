@@ -15,6 +15,7 @@ struct CameraMenuSection: View {
         Menu("Camera Options", systemImage: "slider.horizontal.3") {
             CameraPicker(camera: camera, settings: services.settings)
             MirrorToggle(settings: services.settings)
+            HighQualityToggle(settings: services.settings)
             Divider()
             BackgroundModePicker(settings: services.settings)
             if services.settings.backgroundMode == .remove { OutlinePicker(settings: services.settings) }
@@ -52,6 +53,12 @@ struct MirrorToggle: View {
     @Bindable var settings: SettingsStore
 
     var body: some View { Toggle("Mirror Picture", isOn: $settings.mirrorsCamera) }
+}
+
+struct HighQualityToggle: View {
+    @Bindable var settings: SettingsStore
+
+    var body: some View { Toggle("High Quality", isOn: $settings.usesHighQualityCamera) }
 }
 
 extension CameraDevice.Kind {

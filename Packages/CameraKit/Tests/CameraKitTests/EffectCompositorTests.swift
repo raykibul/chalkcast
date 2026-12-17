@@ -21,9 +21,19 @@ struct EffectCompositorTests {
         scene: CVPixelBuffer = makeScene(),
         mask: CVPixelBuffer? = makeMask(),
         outline: PersonOutline? = nil,
+        fineEdges: Bool = false,
         mirrored: Bool = false
     ) throws -> CVPixelBuffer {
-        try #require(compositor.render(scene, mask: mask, effect: effect, outline: outline, mirrored: mirrored))
+        try #require(
+            compositor.render(
+                scene,
+                mask: mask,
+                effect: effect,
+                outline: outline,
+                fineEdges: fineEdges,
+                mirrored: mirrored
+            )
+        )
     }
 
     @Test func noneKeepsThePicture() throws {
@@ -59,6 +69,33 @@ struct EffectCompositorTests {
             if (20...235).contains(value.alpha) { edgePixels += 1 }
         }
         #expect(edgePixels >= 4, "the edge should be soft")
+    }
+
+    /// Where the mask is unsure, at hair, strands stay and the gaps between them go.
+    @Test(arguments: [false, true]) func fineEdgesKeepStrandsOfHair(mirrored: Bool) throws {
+        let hair = Pixel(red: 40, green: 30, blue: 30)
+        let wall = Pixel(red: 200, green: 200, blue: 190)
+        // Dark stripes, 12 pixels high, reach out of a solid body between 400 and 800.
+        let scene = picture(width: 1920, height: 1080) { x, y in
+            (400..<800).contains(x) || ((340..<400).contains(x) && y % 24 < 12) ? hair : wall
+        }
+        let mask = maskBuffer(width: 480, height: 270) { x, _ in
+            (100..<200).contains(x) ? 255 : (85..<100).contains(x) ? 150 : 0
+        }
+        func alpha(_ result: CVPixelBuffer, _ x: Int, _ y: Int) -> Int {
+            Int(pixel(result, mirrored ? 1919 - x : x, y).alpha)
+        }
+        let soft = try render(.remove, scene: scene, mask: mask, mirrored: mirrored)
+        let fine = try render(.remove, scene: scene, mask: mask, fineEdges: true, mirrored: mirrored)
+        let (strand, gap) = (198, 210)
+        #expect(abs(alpha(soft, 390, strand) - alpha(soft, 390, gap)) < 3)
+        for x in [350, 390] { #expect(alpha(fine, x, strand) > alpha(fine, x, gap) + 20, "at \(x)") }
+        for y in [0, strand, gap, 1079] {
+            #expect(alpha(fine, 600, y) == 255, "the person is solid up to the border")
+            #expect(alpha(fine, 200, y) == 0 && alpha(fine, 1000, y) == 0)
+        }
+        let nobody = try render(.remove, scene: scene, mask: maskBuffer { _, _ in 0 }, fineEdges: true)
+        for x in stride(from: 0, to: 1920, by: 60) { #expect(pixel(nobody, x, strand) == .clear) }
     }
 
     @Test func aLineFollowsThePersonAndEndsWithTheFrame() throws {

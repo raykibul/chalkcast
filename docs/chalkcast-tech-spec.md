@@ -111,6 +111,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 | C10 | Hide bubble during recording with a shortcut | P1 | |
 | C11 | Edge smoothing and light correction | P2 | |
 | C12 | Outline around the person when the background is removed | P1 | Line or glow, in six colors; off by default |
+| C13 | High quality switch: sharper picture, finer edges at hair | P1 | Off by default because it uses more power |
 
 ### 2.4 Library and review
 
@@ -405,7 +406,7 @@ Record the camera (with background already removed, as HEVC with alpha) as a sec
 ### 7.1 Pipeline
 
 ```
-AVCaptureSession (720p, 30 fps, BGRA)
+AVCaptureSession (720p, or 1080p with high quality; 30 fps, BGRA)
    │  AVCaptureVideoDataOutput (alwaysDiscardsLateVideoFrames = true)
    ▼
 VNGeneratePersonSegmentationRequest  ── mask (8-bit, 1 channel)
@@ -429,6 +430,8 @@ Bubble shape mask (circle / rounded rect) → CAMetalLayer in the bubble window
 | Request reuse | One request object reused for every frame | Avoids per-frame setup cost |
 | Temporal smoothing | Blend current mask with previous (e.g. 0.7 / 0.3) | Reduces flicker at hair and shoulders |
 | Frame skipping | If a frame takes > 33 ms, reuse the previous mask for one frame | Keeps the bubble at 30 fps |
+| Mask interval | Every second frame; every frame with high quality | Half the work; high quality follows movement more closely |
+| Fine edges | Only with high quality: `CIGuidedFilter` enlarges the mask along the edges in the camera picture | Keeps strands of hair at little cost; `.accurate` takes longer than a frame and flickers more |
 
 Vision runs on the Apple Neural Engine on Apple silicon, so it adds little CPU load. On Intel Macs it uses the GPU; there `.fast` is used by default.
 

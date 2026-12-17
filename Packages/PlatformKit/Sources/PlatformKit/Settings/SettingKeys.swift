@@ -83,6 +83,7 @@ enum SettingKeys {
         }
     }
     static let mirrorsCamera = SettingKey<Bool>.plain("mirrorsCamera", false)
+    static let usesHighQualityCamera = SettingKey<Bool>.plain("usesHighQualityCamera", false)
 
     // MARK: App
 

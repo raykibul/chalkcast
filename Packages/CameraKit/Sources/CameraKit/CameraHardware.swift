@@ -42,14 +42,17 @@ enum HostTime {
     }
 }
 
-/// `AVCaptureSession` at 720p, 30 fps, BGRA.
+/// `AVCaptureSession` at 720p or 1080p, 30 fps, BGRA.
 // @unchecked: the variables are used exclusively on the queue of the owning CaptureSessionFrameSource.
 final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
+    private let resolution: CameraResolution
     private var session: AVCaptureSession?
     private var receiver: FrameReceiver?
     private var portraitObservation: NSKeyValueObservation?
     private var errorObserver: NotificationObserver?
     private var deviceObservers: [NotificationObserver] = []
+
+    init(resolution: CameraResolution) { self.resolution = resolution }
 
     var isAuthorized: Bool { AVCaptureDevice.authorizationStatus(for: .video) == .authorized }
 
@@ -78,6 +81,13 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
         session.addOutput(output)
         session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
         session.commitConfiguration()
+        if resolution == .hd1080, session.canSetSessionPreset(.hd1920x1080) {
+            let standard = session.sessionPreset
+            session.sessionPreset = .hd1920x1080
+            // Some webcams only manage a few pictures a second at this size. Smooth is worth more than sharp.
+            let rates = device.activeFormat.videoSupportedFrameRateRanges.map(\.maxFrameRate)
+            if (rates.max() ?? 0) < 29 { session.sessionPreset = standard }
+        }
         Self.limitFrameRate(of: device)
 
         errorObserver = NotificationObserver(AVCaptureSession.runtimeErrorNotification, object: session) { _ in

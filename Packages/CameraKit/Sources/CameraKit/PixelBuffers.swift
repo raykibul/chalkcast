@@ -73,7 +73,7 @@ enum PixelBuffers {
 /// Recycles output buffers. Used from the pipeline queue only.
 final class PixelBufferPool {
     /// Buffers alive at once. A consumer that holds on to more makes the pipeline drop frames instead of eating memory
-    /// (16 buffers at 720p are about 59 MB).
+    /// (16 buffers are about 59 MB at 720p and 133 MB at 1080p).
     static let maximumBuffers = 16
 
     private var pool: CVPixelBufferPool?

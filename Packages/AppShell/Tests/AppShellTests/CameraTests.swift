@@ -13,14 +13,21 @@ final class FakeCamera: CameraFrameSource {
     typealias EventHandler = @Sendable (CameraSourceEvent) -> Void
 
     let id: String?
+    let resolution: CameraResolution
     let error: CameraSourceError?
     /// Sent before `start` returns.
     let earlyEvent: CameraSourceEvent?
     private let handler = Mutex<EventHandler?>(nil)
     private let pictures = SyntheticFrameSource(content: .emptyRoom, width: 320, height: 180)
 
-    init(id: String?, error: CameraSourceError?, earlyEvent: CameraSourceEvent?) {
+    init(
+        id: String?,
+        resolution: CameraResolution,
+        error: CameraSourceError?,
+        earlyEvent: CameraSourceEvent?
+    ) {
         self.id = id
+        self.resolution = resolution
         self.earlyEvent = earlyEvent
         self.error = error
     }
@@ -86,9 +93,14 @@ final class FakeHardware: Sendable {
                 }
                 return stream
             },
-            makeSource: { [self] id in
+            makeSource: { [self] id, resolution in
                 state.withLock {
-                    let camera = FakeCamera(id: id, error: $0.error, earlyEvent: $0.earlyEvent)
+                    let camera = FakeCamera(
+                        id: id,
+                        resolution: resolution,
+                        error: $0.error,
+                        earlyEvent: $0.earlyEvent
+                    )
                     $0.opened.append(camera)
                     return camera
                 }
@@ -339,6 +351,25 @@ final class CameraFixture {
         fixture.settings.cameraID = "usb"
         #expect(await eventually { fixture.hardware.current?.id == "usb" && fixture.camera.status == .running })
         #expect(fixture.hardware.runningCount == 1 && fixture.bubble.isShown)
+    }
+
+    @Test func highQualityReopensTheSameCameraWithALargerPicture() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        let (hardware, camera) = (fixture.hardware, fixture.camera)
+        fixture.settings.cameraID = "usb"
+        await fixture.show()
+        #expect(hardware.current?.resolution == .hd720)
+        #expect(camera.pipeline.maskInterval == .everySecondFrame && !camera.pipeline.hasFineEdges)
+
+        fixture.settings.usesHighQualityCamera = true
+        #expect(await eventually { hardware.current?.resolution == .hd1080 && camera.status == .running })
+        #expect(hardware.current?.id == "usb" && hardware.runningCount == 1 && fixture.bubble.isShown)
+        #expect(camera.pipeline.maskInterval == .everyFrame && camera.pipeline.hasFineEdges)
+
+        fixture.settings.usesHighQualityCamera = false
+        #expect(await eventually { hardware.current?.resolution == .hd720 && camera.status == .running })
+        #expect(hardware.runningCount == 1 && !camera.pipeline.hasFineEdges)
     }
 
     @Test func theChosenCameraReplacesItsSubstituteWhenItIsConnected() async throws {

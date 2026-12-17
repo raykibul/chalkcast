@@ -9,6 +9,7 @@ final class FrameProcessor {
         var isMirrored = false
         var quality: SegmentationQuality = .automatic
         var maskInterval: MaskInterval = .everySecondFrame
+        var hasFineEdges = false
     }
 
     struct Output {
@@ -90,6 +91,7 @@ final class FrameProcessor {
             mask: smoother.mask,
             effect: settings.effect,
             outline: settings.outline,
+            fineEdges: settings.hasFineEdges,
             mirrored: settings.isMirrored
         )
         let duration = now() - start

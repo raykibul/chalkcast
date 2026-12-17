@@ -119,6 +119,12 @@ public final class CameraPipeline: Sendable {
         set { state.withLock { $0.settings.maskInterval = newValue } }
     }
 
+    /// Whether the cut-out follows the edges in the picture, such as hair, instead of being evenly soft. Off by default.
+    public var hasFineEdges: Bool {
+        get { state.withLock { $0.settings.hasFineEdges } }
+        set { state.withLock { $0.settings.hasFineEdges = newValue } }
+    }
+
     /// Whether the Portrait effect from Control Center is on for the running camera.
     public var isSystemPortraitActive: Bool { state.withLock { $0.systemPortraitIsActive } }
 

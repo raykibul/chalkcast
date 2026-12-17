@@ -26,6 +26,7 @@ final class EffectCompositor {
         mask: CVPixelBuffer?,
         effect: BackgroundEffect,
         outline: PersonOutline? = nil,
+        fineEdges: Bool = false,
         mirrored: Bool
     ) -> CVPixelBuffer? {
         let width = CVPixelBufferGetWidth(picture)
@@ -37,7 +38,9 @@ final class EffectCompositor {
         if mirrored { camera = camera.oriented(.upMirrored) }
         let result: CIImage
         if effect.needsMask {
-            var person = mask.map { Self.refine($0, for: bounds) } ?? CIImage(color: .black).cropped(to: bounds)
+            let guide = fineEdges ? CIImage(cvPixelBuffer: picture) : nil
+            var person =
+                mask.map { Self.refine($0, for: bounds, guide: guide) } ?? CIImage(color: .black).cropped(to: bounds)
             if mirrored { person = person.oriented(.upMirrored) }
             result = composite(camera, person: person, effect: effect, outline: outline, bounds: bounds)
         } else {
@@ -112,8 +115,8 @@ final class EffectCompositor {
     }
 
     /// Scales the mask to the frame, softens its edge, and pulls it slightly inward so the outline does not carry a rim
-    /// of the old background.
-    static func refine(_ mask: CVPixelBuffer, for bounds: CGRect) -> CIImage {
+    /// of the old background. With `guide`, the camera picture, single strands of hair are cut out as well.
+    static func refine(_ mask: CVPixelBuffer, for bounds: CGRect, guide: CIImage? = nil) -> CIImage {
         // No color management: mask values are amounts, not colors.
         let raw = CIImage(cvPixelBuffer: mask, options: [.colorSpace: NSNull()])
         let scaled = raw.transformed(
@@ -121,7 +124,38 @@ final class EffectCompositor {
         )
         // Clamping first keeps a person cut off by the frame solid up to the border.
         let soft = scaled.clampedToExtent().applyingGaussianBlur(sigma: Double(bounds.height) * 0.003)
+        if let guide, let fine = follow(guide, with: raw) {
+            // The picture only decides near the edge. Inside, a pattern on the clothes would make holes, and outside,
+            // noise would leave specks.
+            let inside = CIFilter.maximumCompositing()
+            inside.inputImage = stretch(fine, from: 0.3, to: 0.85)
+            inside.backgroundImage = stretch(soft, from: 0.9, to: 0.98)
+            let outside = CIFilter.minimumCompositing()
+            outside.inputImage = inside.outputImage
+            outside.backgroundImage = stretch(soft, from: 0.02, to: 0.12)
+            if let result = outside.outputImage { return result.cropped(to: bounds) }
+        }
         return stretch(soft, from: 0.25, to: 0.85).cropped(to: bounds)
+    }
+
+    /// A guided filter: enlarges the mask to the size of the picture and gives it the picture's fine structure. It only
+    /// works with the mask in its own, smaller size.
+    private static func follow(_ guide: CIImage, with mask: CIImage) -> CIImage? {
+        // The filter wants an opaque gray picture; a mask has its values in the red channel only.
+        let gray = CIFilter.colorMatrix()
+        gray.inputImage = mask
+        gray.rVector = CIVector(x: 1, y: 0, z: 0, w: 0)
+        gray.gVector = CIVector(x: 1, y: 0, z: 0, w: 0)
+        gray.bVector = CIVector(x: 1, y: 0, z: 0, w: 0)
+        gray.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+        gray.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        guard let filter = CIFilter(name: "CIGuidedFilter") else { return nil }
+        filter.setValue(gray.outputImage?.cropped(to: mask.extent), forKey: kCIInputImageKey)
+        filter.setValue(guide, forKey: "inputGuideImage")
+        filter.setValue(2, forKey: kCIInputRadiusKey)
+        // A smaller value shows more strands, but takes the noise of a dark room for detail.
+        filter.setValue(0.001, forKey: "inputEpsilon")
+        return filter.outputImage
     }
 
     /// Makes `low` and everything below it 0, and `high` and everything above it 1.

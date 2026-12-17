@@ -21,6 +21,10 @@ struct CameraSettingsPane: View {
                         Text("Mirror picture")
                         Text("Writing you hold up to the camera is then reversed for your students.")
                     }
+                    Toggle(isOn: Bindable(settings).usesHighQualityCamera) {
+                        Text("High quality")
+                        Text("A sharper picture and finer edges around your hair. Uses more power.")
+                    }
                 }
                 Section {
                     BackgroundModePicker(settings: settings).pickerStyle(.segmented)

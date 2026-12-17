@@ -39,8 +39,8 @@ public final class CaptureSessionFrameSource: CameraFrameSource {
     private let current = Mutex(Current())
 
     /// - Parameter deviceID: A `CameraDevice.id`, or nil for the system's default camera.
-    public convenience init(deviceID: String?) {
-        self.init(deviceID: deviceID, camera: CaptureSessionCamera())
+    public convenience init(deviceID: String?, resolution: CameraResolution = .hd720) {
+        self.init(deviceID: deviceID, camera: CaptureSessionCamera(resolution: resolution))
     }
 
     init(deviceID: String?, camera: any CameraHardware) {

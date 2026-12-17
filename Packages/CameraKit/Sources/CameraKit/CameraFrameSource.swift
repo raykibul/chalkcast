@@ -38,6 +38,12 @@ public enum CameraSourceError: Error, Equatable {
     case cannotOpenCamera
 }
 
+/// The size of the picture a camera is asked for. One that can't do it delivers what it has.
+public enum CameraResolution: Sendable, Equatable {
+    case hd720
+    case hd1080
+}
+
 /// Where camera pictures come from. `CameraPipeline` makes all calls, one at a time and never on the main thread, so
 /// `start` and `stop` may block.
 public protocol CameraFrameSource: AnyObject, Sendable {

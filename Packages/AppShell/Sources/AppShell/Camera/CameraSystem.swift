@@ -11,13 +11,13 @@ struct CameraSystem: Sendable {
     /// The list now and after every change.
     var updates: @Sendable () -> AsyncStream<[CameraDevice]>
     /// Nil means the system's default camera.
-    var makeSource: @Sendable (String?) -> any CameraFrameSource
+    var makeSource: @Sendable (String?, CameraResolution) -> any CameraFrameSource
 
     static let real = CameraSystem(
         needsPermission: true,
         available: CameraDevices.available,
         updates: CameraDevices.updates,
-        makeSource: { CaptureSessionFrameSource(deviceID: $0) }
+        makeSource: { CaptureSessionFrameSource(deviceID: $0, resolution: $1) }
     )
 
     /// For sandboxed runs: a drawn figure and, because the background effects only recognize real people, a photo that
@@ -31,9 +31,14 @@ struct CameraSystem: Sendable {
             needsPermission: false,
             available: { [cameras] in cameras },
             updates: { [cameras] in AsyncStream { $0.yield(cameras) } },
-            makeSource: { id in
+            makeSource: { id, resolution in
                 let photo = id == "photo" ? BackgroundPicture.load(URL(filePath: photoPath)) : nil
-                return SyntheticFrameSource(content: photo.map { .image($0) } ?? .figure)
+                let isLarge = resolution == .hd1080
+                return SyntheticFrameSource(
+                    content: photo.map { .image($0) } ?? .figure,
+                    width: isLarge ? 1920 : 1280,
+                    height: isLarge ? 1080 : 720
+                )
             }
         )
     }()
@@ -46,7 +51,7 @@ struct CameraSystem: Sendable {
 enum BackgroundPicture {
     struct Unreadable: Error {}
 
-    /// The camera picture is 1280 x 720, so more than this would only cost memory.
+    /// The camera picture is at most 1920 x 1080, so more than this would only cost memory.
     private static let maximumSide = 1920
 
     static func load(_ url: URL) -> CGImage? {

@@ -267,6 +267,13 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.mirrorsCamera, \.mirrorsCamera) }
     }
 
+    /// Whether the camera delivers a sharper picture and the background is cut away more finely. Off by default because
+    /// it is more work for the Mac.
+    public var usesHighQualityCamera: Bool {
+        get { read(SettingKeys.usesHighQualityCamera, \.usesHighQualityCamera) }
+        set { store(newValue, SettingKeys.usesHighQualityCamera, \.usesHighQualityCamera) }
+    }
+
     // MARK: App
 
     /// Where recordings are saved; by default `~/Movies/Chalkcast`. The folder may not exist (yet).

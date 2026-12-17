@@ -67,7 +67,10 @@ final class CameraCoordinator: FeatureCoordinator {
     @ObservationIgnored private let displays: @MainActor () -> [BubbleDisplay]
     @ObservationIgnored private let orderFront: @MainActor (NSWindow) -> Void
 
-    private struct Choice: Equatable { var cameraID: String? }
+    private struct Choice: Equatable {
+        var cameraID: String?
+        var resolution: CameraResolution
+    }
     /// The setting the running camera was opened for.
     @ObservationIgnored private var opened: Choice?
     /// The chosen camera was not connected, so the automatic one runs in its place.
@@ -109,7 +112,7 @@ final class CameraCoordinator: FeatureCoordinator {
         self.system = system
         self.displays = displays
         self.orderFront = orderFront
-        pipeline = CameraPipeline(source: system.makeSource(nil))
+        pipeline = CameraPipeline(source: system.makeSource(nil, .hd720))
     }
 
     func start() {
@@ -139,7 +142,10 @@ final class CameraCoordinator: FeatureCoordinator {
         observeChanges(of: self) { if $0.isStarted { $0.applyEffect() } }
         observeChanges(of: self) {
             guard $0.isStarted else { return }
-            _ = ($0.isOn, $0.previews, $0.isFullFrame, $0.needsAccess, $0.settings.cameraID)
+            _ = (
+                $0.isOn, $0.previews, $0.isFullFrame, $0.needsAccess, $0.settings.cameraID,
+                $0.settings.usesHighQualityCamera
+            )
         } then: {
             $0.update()
         }
@@ -270,7 +276,10 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func updateOnce() async {
         guard isStarted else { return await pipeline.stop() }
-        let choice = Choice(cameraID: settings.cameraID)
+        let choice = Choice(
+            cameraID: settings.cameraID,
+            resolution: settings.usesHighQualityCamera ? .hd1080 : .hd720
+        )
         if failed == choice {
             // Stays visible as failed, also after the bubble is gone.
             await pipeline.stop()
@@ -301,7 +310,7 @@ final class CameraCoordinator: FeatureCoordinator {
             guard !cameras.isEmpty else { throw CameraSourceError.cameraNotFound }
             // A camera that stayed at school should not mean no camera at home.
             isSubstitute = choice.cameraID != nil && !isConnected(choice)
-            try await pipeline.setSource(system.makeSource(isSubstitute ? nil : choice.cameraID))
+            try await pipeline.setSource(system.makeSource(isSubstitute ? nil : choice.cameraID, choice.resolution))
             earlyEvent = nil
             try await pipeline.start()
             opened = choice
@@ -394,6 +403,9 @@ final class CameraCoordinator: FeatureCoordinator {
 
     private func applyEffect() {
         pipeline.isMirrored = settings.mirrorsCamera
+        // A new mask for every picture also follows quick movements more closely.
+        pipeline.maskInterval = settings.usesHighQualityCamera ? .everyFrame : .everySecondFrame
+        pipeline.hasFineEdges = settings.usesHighQualityCamera
         pipeline.outline = settings.outlineChoice.map {
             let color = settings.cameraOutlineColor
             return PersonOutline(style: $0, red: color.red, green: color.green, blue: color.blue)

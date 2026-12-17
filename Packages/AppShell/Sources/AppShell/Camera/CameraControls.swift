@@ -65,6 +65,13 @@ struct CameraOptions: View {
             }
             group("Shape") { BubbleShapePicker(settings: settings).filledSegments() }
             group("Size") { BubbleSizePicker(settings: settings).filledSegments() }
+            HStack {
+                Text("High Quality").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Spacer()
+                HighQualityToggle(settings: settings).toggleStyle(.switch).controlSize(.small)
+            }
+            .help("A sharper picture and finer edges around your hair. Uses more power.")
         }
         .pickerStyle(.segmented)
         .labelsHidden()

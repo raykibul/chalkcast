@@ -92,6 +92,7 @@ enum BubbleShape: String { case circle, roundedRect }
 enum BubbleSize: String { case small, medium, large, extraLarge }
 struct BubbleGeometry                       // snap, clamp, resize math; BubbleScreen.reservedBottom stays free at the corners
 enum CameraDevices
+enum CameraResolution { case hd720, hd1080 } // high quality = hd1080 + CameraPipeline.maskInterval .everyFrame + hasFineEdges
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
 final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread
 final class CameraBubbleView: NSView        // CAMetalLayer, shape mask; isVisible(at:) for letting clicks through
