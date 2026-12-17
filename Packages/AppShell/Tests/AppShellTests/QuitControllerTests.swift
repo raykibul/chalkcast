@@ -12,6 +12,9 @@ import Testing
         var isReady = true
         var mayQuit = false
         var questions = 0
+        /// What `reopens` was when the question was asked.
+        var reopened: [Bool] = []
+        var controller: QuitController?
         var isLoggingOut = false
         var terminate: @MainActor () -> Void = {}
     }
@@ -75,6 +78,7 @@ import Testing
         let controller = QuitController(
             mayStart: {
                 log.questions += 1
+                if let controller = log.controller { log.reopened.append(controller.reopens) }
                 return log.mayQuit
             },
             isSystemGoingDown: { log.isLoggingOut },
@@ -85,13 +89,15 @@ import Testing
             terminate: { log.terminate() }
         )
         log.terminate = { [unowned controller] in _ = controller.shouldTerminate { log.replies.append($0) } }
+        log.controller = controller
+        defer { log.controller = nil }
         controller.quit(reopening: true)
         #expect(controller.reopens)
         await wait { log.questions == 1 }
         #expect(log.preparations == 0 && log.replies.isEmpty)
-        // The answer "Quit and Reopen" was cancelled, so a later plain quit must not reopen.
+        // "Keep Recording" is not told to anybody, so it must be forgotten already.
+        #expect(log.reopened == [true] && !controller.reopens)
         controller.quit()
-        #expect(!controller.reopens)
         await wait { log.questions == 2 }
 
         log.isLoggingOut = true

@@ -7,6 +7,13 @@ import Synchronization
 public actor ScreenCaptureSource: CaptureSource {
     private var stream: SCStream?
     private var streamConfiguration: SCStreamConfiguration?
+    /// What of the configuration changes while recording.
+    private struct Settings: Sendable, Equatable {
+        var sourceRect: CGRect
+        var destinationRect: CGRect
+        var microphoneID: String?
+    }
+    private var settings: SharedSettings<Settings>?
     private var configuration: RecordingConfiguration?
     private var receiver: StreamReceiver?
     private var activity: (any NSObjectProtocol)?
@@ -24,6 +31,7 @@ public actor ScreenCaptureSource: CaptureSource {
     private var shownScene = Scene(visibleWindowIDs: [])
     private var windowWatch: WindowWatch?
     private var windowTimer: Task<Void, Never>?
+    private var windowRetries: Task<Void, Never>?
     private var videoSize = CGSize.zero
     /// Whether `updateVisibleWindows` was called, whose list then counts instead of the one in the configuration.
     private var hasNewWindowList = false
@@ -85,6 +93,13 @@ public actor ScreenCaptureSource: CaptureSource {
         self.receiver = receiver
         self.configuration = configuration
         streamConfiguration = settings
+        self.settings = SharedSettings(
+            Settings(
+                sourceRect: settings.sourceRect,
+                destinationRect: settings.destinationRect,
+                microphoneID: settings.microphoneCaptureDeviceID
+            )
+        ) { [weak self] in try await self?.apply($0) }
         do {
             try await stream.startCapture()
         } catch {
@@ -117,6 +132,12 @@ public actor ScreenCaptureSource: CaptureSource {
                     try? await Task.sleep(for: .milliseconds(250))
                 }
             }
+            // Not in the timer: a stream that takes long to answer must not keep it from looking.
+            windowRetries = Task { [scene] in
+                await scene.keepTrying(every: .milliseconds(250), patience: .seconds(1)) {
+                    handler(.followsWindow($0))
+                }
+            }
         }
         return size
     }
@@ -129,6 +150,8 @@ public actor ScreenCaptureSource: CaptureSource {
         activity = nil
         windowTimer?.cancel()
         windowTimer = nil
+        windowRetries?.cancel()
+        windowRetries = nil
         await scene.stop()
         guard let stream else { return }
         self.stream = nil
@@ -140,13 +163,18 @@ public actor ScreenCaptureSource: CaptureSource {
     public func useDefaultMicrophone() async throws { try await useMicrophone(nil) }
 
     public func useMicrophone(_ id: String?) async throws {
-        guard let stream, let streamConfiguration, configuration?.capturesMicrophone == true,
+        guard let settings, configuration?.capturesMicrophone == true,
             let device = MicrophoneDevices.current(id: id)
         else { throw RecordingError.noMicrophone }
-        guard device.id != streamConfiguration.microphoneCaptureDeviceID else { return }
-        streamConfiguration.microphoneCaptureDeviceID = device.id
+        try await settings.change { $0.microphoneID = device.id }
+    }
+
+    private func apply(_ settings: Settings) async throws {
+        guard let stream, let streamConfiguration else { throw RecordingError.invalidState }
+        streamConfiguration.sourceRect = settings.sourceRect
+        streamConfiguration.destinationRect = settings.destinationRect
+        streamConfiguration.microphoneCaptureDeviceID = settings.microphoneID
         try await stream.updateConfiguration(streamConfiguration)
-        configuration?.microphoneID = device.id
     }
 
     /// Calls made before or during `start` take effect when it is done. Of overlapping calls the latest wins.
@@ -168,14 +196,15 @@ public actor ScreenCaptureSource: CaptureSource {
         else { return }
         wantedScene.layout = layout
         wantedScene.windowFrame = place.frame
+        // Tried again by `windowRetries`.
         do { try await scene.set(wantedScene) } catch { log.error("Could not follow the window") }
     }
 
     private func show(_ wanted: Scene) async throws {
-        guard let stream, let streamConfiguration, let configuration else { return }
+        guard let stream, let settings, let configuration else { return }
         let changesDisplay = wanted.layout?.displayID != shownScene.layout?.displayID
+        // Until this has worked: after a failure the stream may show any part of either display.
         if changesDisplay { windowWatch?.setTurning(true) }
-        defer { if changesDisplay { windowWatch?.setTurning(false) } }
         if changesDisplay || Set(wanted.visibleWindowIDs) != Set(shownScene.visibleWindowIDs) {
             let picture = try await CapturePicture(
                 target: configuration.target,
@@ -184,14 +213,17 @@ public actor ScreenCaptureSource: CaptureSource {
             )
             try await stream.updateContentFilter(picture.filter)
             shownScene.visibleWindowIDs = wanted.visibleWindowIDs
+            if changesDisplay { shownScene.layout = nil }
         }
         if let layout = wanted.layout, layout != shownScene.layout {
-            streamConfiguration.sourceRect = layout.sourceRect
-            streamConfiguration.destinationRect = layout.destinationRect
-            try await stream.updateConfiguration(streamConfiguration)
+            try await settings.change {
+                $0.sourceRect = layout.sourceRect
+                $0.destinationRect = layout.destinationRect
+            }
             shownScene.layout = layout
         }
         if wanted.layout != nil { windowWatch?.setShownFrame(wanted.windowFrame) }
+        windowWatch?.setTurning(false)
     }
 
     private static func settings(
@@ -228,7 +260,7 @@ public actor ScreenCaptureSource: CaptureSource {
         guard configuration?.capturesMicrophone == true else { return }
         microphoneWatch = Task { [weak self] in
             for await devices in MicrophoneDevices.changes() {
-                guard let self, let id = await self.streamConfiguration?.microphoneCaptureDeviceID else { return }
+                guard let self, let id = await self.settings?.current.microphoneID else { return }
                 if !devices.contains(where: { $0.id == id }) { handler(.microphoneLost) }
             }
         }

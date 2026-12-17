@@ -90,6 +90,10 @@ final class RecordingCoordinator: FeatureCoordinator {
     private(set) var recordedArea: RecordedArea?
     /// The recorded window is minimized or on another desktop.
     @ObservationIgnored private var isWindowHidden = false
+    /// False when the picture can't be turned to where the window is.
+    @ObservationIgnored private var isWindowFollowed = true
+    /// Where the recorded window was reported last.
+    @ObservationIgnored private var windowPlace: WindowPlace?
     /// What the running recording uses.
     @ObservationIgnored private var usedMicrophone = MicrophoneChoice.none
     @ObservationIgnored private var microphoneChange: Task<Void, Never>?
@@ -174,6 +178,7 @@ final class RecordingCoordinator: FeatureCoordinator {
     /// Displays were connected, disconnected or rearranged.
     func displaysChanged() {
         targets.refreshDisplays()
+        followDisplays()
         notices.update()
     }
 
@@ -497,6 +502,12 @@ final class RecordingCoordinator: FeatureCoordinator {
         case .window(let place): windowMoved(to: place)
         case .warning(.microphoneSilent): add(.microphoneSilent)
         case .warning(.microphoneSignalReturned): clear(.microphoneSilent)
+        case .warning(.windowNotFollowed):
+            isWindowFollowed = false
+            add(.windowNotFollowed)
+        case .warning(.windowFollowed):
+            isWindowFollowed = true
+            clear(.windowNotFollowed)
         case .warning(.microphoneLost(let switched)):
             clear(.microphoneLost(switchedToDefault: !switched))
             add(.microphoneLost(switchedToDefault: switched))
@@ -515,6 +526,7 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     private func monitor(_ run: Run) {
         if isWindowHidden { add(.windowHidden) }
+        if !isWindowFollowed { add(.windowNotFollowed) }
         changeMicrophone()
         let disk = DiskSpaceMonitor(freeBytes: environment.freeBytes)
         let interval = environment.diskCheckInterval
@@ -679,7 +691,11 @@ final class RecordingCoordinator: FeatureCoordinator {
 
     /// Brings bubble and whiteboard into the video, and lets them go back for nil.
     private func setRecordedArea(_ area: RecordedArea?) {
-        if area == nil { isWindowHidden = false }
+        if area == nil {
+            isWindowHidden = false
+            isWindowFollowed = true
+            windowPlace = nil
+        }
         guard area != recordedArea else { return }
         recordedArea = area
         services?.annotation.setRecordedArea(area)
@@ -696,8 +712,20 @@ final class RecordingCoordinator: FeatureCoordinator {
         }
     }
 
+    /// What is recorded has other coordinates when another display is the main one, or its own resolution changed.
+    private func followDisplays() {
+        guard let run, recordedArea != nil else { return }
+        if case .window = run.target.capture {
+            // It may have been reported before the displays were known.
+            if let windowPlace { windowMoved(to: windowPlace) }
+        } else if let target = targets.current(run.target) {
+            setRecordedArea(RecordedArea(target))
+        }
+    }
+
     private func windowMoved(to place: WindowPlace) {
         guard let run, case .window(let id) = run.target.capture else { return }
+        windowPlace = place
         isWindowHidden = !place.isVisible
         guard place.isVisible else {
             regionFrame.hide()

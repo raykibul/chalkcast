@@ -77,7 +77,7 @@ final class CameraCaptureSource: CaptureSource {
                 switch output {
                 case .microphone, .microphoneLost: handler(output)
                 case .stopped: handler(.microphoneLost)
-                case .video, .systemAudio, .window: break
+                case .video, .systemAudio, .window, .followsWindow: break
                 }
             }
         }

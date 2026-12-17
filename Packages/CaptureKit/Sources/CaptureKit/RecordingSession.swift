@@ -300,6 +300,8 @@ public actor RecordingSession {
             replaceMicrophone()
         case .window(let place):
             eventSink.yield(.window(place))
+        case .followsWindow(let follows):
+            eventSink.yield(.warning(follows ? .windowFollowed : .windowNotFollowed))
         case .stopped(let error):
             captureEnded(error)
         }

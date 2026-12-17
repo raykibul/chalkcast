@@ -60,6 +60,8 @@ final class QuitController {
         if phase == .running || isSystemGoingDown() { reopens = false }
         guard isSystemGoingDown() || mayStart() else {
             phase = .running
+            // Whoever asks has read it by now, and passes it to `quit` again.
+            reopens = false
             return .terminateCancel
         }
         phase = .preparing

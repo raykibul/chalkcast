@@ -215,7 +215,8 @@ final class LibraryCoordinator: FeatureCoordinator {
             model.close()
             if self?.reviews.isEmpty == true { self?.services?.camera.comeBack() }
         }
-        if !services.recording.isRecording { services.camera.stepAside() }
+        // Not while the next one is starting: its camera would stay off.
+        if services.recording.phase == .notRecording { services.camera.stepAside() }
         review.hosted.show()
     }
 

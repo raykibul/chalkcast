@@ -141,6 +141,9 @@ public final class SyntheticCaptureSource: CaptureSource {
     /// Reports a place of the recorded window.
     public func moveWindow(to place: WindowPlace) { queue.sync { generator.handler?(.window(place)) } }
 
+    /// Reports whether the picture can be turned to where the recorded window is.
+    public func reportFollowingWindow(_ follows: Bool) { queue.sync { generator.handler?(.followsWindow(follows)) } }
+
     public func updateVisibleWindows(_ ids: [CGWindowID]) async throws { visibleWindows.withLock { $0 = ids } }
 
     // MARK: - Manual control

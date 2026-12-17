@@ -69,7 +69,9 @@ public final class MicrophoneCaptureSource: NSObject, CaptureSource, @unchecked 
             do {
                 try self.open(new)
             } catch {
-                if let old { try? self.open(old) }
+                if let old {
+                    do { try self.open(old) } catch { self.handler?(.microphoneLost) }
+                }
                 throw error
             }
         }

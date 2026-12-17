@@ -326,6 +326,18 @@ final class RecordingTargets {
         )
     }
 
+    /// A display or an area that is being recorded, where it is now. Nil while its display is not connected.
+    func current(_ target: ResolvedTarget) -> ResolvedTarget? {
+        guard let display = displays.first(where: { $0.uuid == target.display.uuid }) else { return nil }
+        var area = display.frame
+        if case .region(_, let rect) = target.capture {
+            // With a smaller resolution, a part of it may be gone.
+            area = display.appKitRect(of: rect).intersection(display.frame)
+            guard !area.isEmpty else { return nil }
+        }
+        return ResolvedTarget(capture: target.capture, name: target.name, area: area, display: display)
+    }
+
     private func target(for region: SavedRegion) -> ResolvedTarget? {
         guard let display = displays.first(where: { $0.uuid == region.displayUUID }) else { return nil }
         // The display may have a smaller resolution now.

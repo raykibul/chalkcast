@@ -363,6 +363,77 @@ import Testing
         #expect(recording.recordedArea == nil)
     }
 
+    @Test func aWindowThatCantBeFollowedIsReported() async throws {
+        let setup = try Setup()
+        let recording = setup.recording
+        await setup.record()
+        let source = try #require(setup.sources.first)
+        source.reportFollowingWindow(false)
+        await setup.wait { !recording.problems.isEmpty }
+        #expect(recording.problems == [.windowNotFollowed])
+        #expect(recording.notices.notices.map(\.title) == ["The video can’t follow the window"])
+        source.reportFollowingWindow(true)
+        await setup.wait { recording.problems.isEmpty }
+        #expect(recording.problems.isEmpty && recording.notices.notices.isEmpty)
+        #expect(await recording.prepareToQuit())
+    }
+
+    enum Kind: CaseIterable { case display, area, window }
+
+    /// Another display is unplugged or becomes the main one, or this one gets another resolution.
+    @Test(arguments: Kind.allCases) func theRecordedAreaFollowsItsDisplay(_ kind: Kind) async throws {
+        let setup = try Setup()
+        let recording = setup.recording
+        setup.displays = [Setup.display("main", x: 0), Setup.display("other", x: 1440)]
+        recording.targets.refreshDisplays()
+        // From the top left of the main display.
+        func window(x: CGFloat) -> RecordableWindow {
+            RecordableWindow(
+                id: 7,
+                title: "",
+                applicationName: "",
+                bundleIdentifier: "",
+                frame: CGRect(x: x, y: 100, width: 640, height: 400)
+            )
+        }
+        switch kind {
+        case .display: recording.targets.choose(setup.displays[1])
+        case .area:
+            recording.targets.choose(
+                SavedRegion(displayUUID: "other", rect: CGRect(x: 100, y: 100, width: 640, height: 400))
+            )
+        case .window:
+            recording.targets.ownWindows = [window(x: 1540)]
+            recording.targets.choose(window(x: 1540))
+        }
+        await setup.record()
+        let inset: CGFloat = kind == .display ? 0 : 100
+        #expect(recording.recordedArea?.frame.minX == 1440 + inset)
+
+        setup.displays = [Setup.display("other", x: 0)]
+        if kind == .window {
+            // The window server may be faster than AppKit.
+            let place = WindowPlace(frame: window(x: 100).frame, isVisible: true)
+            try #require(setup.sources.first).moveWindow(to: place)
+            await setup.wait { recording.recordedArea?.frame.minX == 100 }
+        }
+        recording.displaysChanged()
+        let area = try #require(recording.recordedArea)
+        #expect(area.displayUUID == "other" && area.frame.minX == inset)
+        #expect(area.frame.size == (kind == .display ? setup.displays[0].frame.size : window(x: 0).frame.size))
+        #expect(recording.notices.displayUUID == "other")
+
+        // Nothing is known about a display while it is away.
+        setup.displays = [Setup.display("main", x: 0)]
+        if kind != .window {
+            recording.displaysChanged()
+            #expect(recording.recordedArea == area)
+        }
+        #expect(await recording.prepareToQuit())
+        recording.displaysChanged()
+        #expect(recording.recordedArea == nil)
+    }
+
     @Test func thePickerListensOnlyWhileItIsOpen() async throws {
         let setup = try Setup()
         var environment = setup.recording.environment

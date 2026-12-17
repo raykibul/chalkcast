@@ -42,6 +42,10 @@ public enum RecordingWarning: Sendable, Equatable {
     case microphoneSilent
     /// The microphone is heard again after `microphoneSilent`.
     case microphoneSignalReturned
+    /// The picture can't be turned to where the recorded window is now, so the video may stand still.
+    case windowNotFollowed
+    /// The picture follows the window again after `windowNotFollowed`.
+    case windowFollowed
 }
 
 public enum RecordingError: Error, Sendable, Equatable {

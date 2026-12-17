@@ -214,6 +214,32 @@ import Testing
         return library.reviews[id]?.model
     }
 
+    /// Only the review after the last recording takes the bubble away. A recording that is starting needs it.
+    @Test func aReviewLeavesTheCameraToTheNextRecording() async throws {
+        let camera = services.camera
+        try #require(await openedReview() != nil)
+        let id = try #require(library.reviews.keys.first)
+        func close() async {
+            library.reviews[id]?.window.close()
+            #expect(await eventually { library.reviews.isEmpty })
+        }
+        await close()
+        camera.turnOn()
+        try #require(camera.isOn)
+        defer { camera.turnOff() }
+        for phase in [RecordingPhase.preparing, .countdown, .recording] {
+            #expect(services.state.transitionRecording(to: phase))
+            library.review(id)
+            #expect(camera.isOn, "\(phase)")
+            await close()
+        }
+        #expect(services.state.transitionRecording(to: .notRecording))
+        library.review(id)
+        #expect(!camera.isOn)
+        await close()
+        #expect(camera.isOn)
+    }
+
     // MARK: - Life time
 
     /// Questions, scans and windows can outlast the services for a moment.

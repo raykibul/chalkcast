@@ -18,6 +18,8 @@ public enum CaptureOutput: Sendable {
     case microphoneLost
     /// The recorded window was found, moved, resized, hidden or shown again. Only for `CaptureTarget.window`.
     case window(WindowPlace)
+    /// False when the picture could not be turned to where the window is now for a second, and true when it is again.
+    case followsWindow(Bool)
     /// Capture ended by itself; nothing follows.
     case stopped(RecordingError)
 }

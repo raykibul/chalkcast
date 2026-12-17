@@ -78,6 +78,7 @@ enum MicrophoneLevels                       // live(of:) turns the microphone on
 struct WindowPlace                          // where the recorded window is, and whether it can be seen
 // A window is recorded from the picture of its display, with a filter for it and the visible windows only. The stream
 // follows it; the video keeps its size. Hidden: the last picture stays. Closed: stopped(.targetUnavailable).
+// Following is tried again while it fails; after a second warning(.windowNotFollowed), then warning(.windowFollowed).
 enum RecordingRecovery                      // list and recover .inprogress/ files; removeLeftovers(in:) at launch
 enum Screenshotter
 ```

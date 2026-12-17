@@ -10,6 +10,8 @@ enum RecordingProblem: Equatable, Identifiable {
     case driveMissing
     case droppingFrames
     case windowHidden
+    /// The picture can't be turned to where the window is now.
+    case windowNotFollowed
     case cameraNotInVideo
     case microphoneNotChanged
     /// The capture could not be told about a window that viewers should see.
@@ -25,6 +27,7 @@ enum RecordingProblem: Equatable, Identifiable {
         case .driveMissing: "drive missing"
         case .droppingFrames: "dropping frames"
         case .windowHidden: "window hidden"
+        case .windowNotFollowed: "window not followed"
         case .cameraNotInVideo: "camera not in video"
         case .microphoneNotChanged: "microphone not changed"
         case .windowMissing: "window missing"
@@ -78,6 +81,12 @@ enum RecordingProblem: Equatable, Identifiable {
                 "macwindow.badge.plus",
                 "The recorded window is out of sight",
                 "It is closed, minimized or on another desktop. Viewers see its last picture and hear you until it is back."
+            )
+        case .windowNotFollowed:
+            make(
+                "macwindow.on.rectangle",
+                "The video can’t follow the window",
+                "Viewers may see a still or cut-off picture. Chalkcast keeps trying. If this stays, stop and record again."
             )
         case .cameraNotInVideo:
             make(
