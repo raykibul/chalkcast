@@ -10,6 +10,7 @@ final class FrameProcessor {
         var quality: SegmentationQuality = .automatic
         var maskInterval: MaskInterval = .everySecondFrame
         var hasFineEdges = false
+        var phoneFraming: PhoneFraming?
     }
 
     struct Output {
@@ -30,6 +31,8 @@ final class FrameProcessor {
     private let prefersFastQuality: () -> Bool
     private let smoother = MaskSmoother()
     private let compositor = EffectCompositor()
+    private lazy var framer = PhoneFramer()
+    private var lastFraming: PhoneFraming?
     /// When the last successful segmentation began; nil when there is no current mask. The mask itself can be empty.
     private var lastMaskTime: ContinuousClock.Instant?
     private var framesSinceMask = 0
@@ -68,9 +71,19 @@ final class FrameProcessor {
         lastMaskWasSlow = false
     }
 
-    func process(_ picture: CVPixelBuffer, settings: Settings) -> Output {
+    func process(_ original: CVPixelBuffer, settings: Settings) -> Output {
         let start = now()
         var reusedMask = false
+        // A mask from before the picture was turned is in the wrong place.
+        if settings.phoneFraming != lastFraming { forgetMask() }
+        lastFraming = settings.phoneFraming
+        var picture = original
+        if let framing = settings.phoneFraming {
+            guard let framed = framer.render(original, as: framing) else {
+                return Output(pixelBuffer: nil, duration: now() - start, reusedMask: false)
+            }
+            picture = framed
+        }
         if settings.effect.needsMask {
             if let lastMaskTime, start - lastMaskTime > Self.maximumMaskDuration { forgetMask() }
             updateQuality(settings.quality)

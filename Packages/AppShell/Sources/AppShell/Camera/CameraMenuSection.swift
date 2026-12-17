@@ -14,6 +14,7 @@ struct CameraMenuSection: View {
             .disabled(camera.isFullFrame)
         Menu("Camera Options", systemImage: "slider.horizontal.3") {
             CameraPicker(camera: camera, settings: services.settings)
+            if camera.offersPhoneOptions { TurnPhoneButton(settings: services.settings) }
             MirrorToggle(settings: services.settings)
             HighQualityToggle(settings: services.settings)
             Divider()
@@ -49,6 +50,15 @@ struct CameraPicker: View {
     }
 }
 
+/// The camera app of a phone does not turn with the phone, so a phone on its side shows the teacher lying down.
+struct TurnPhoneButton: View {
+    let settings: SettingsStore
+
+    var body: some View {
+        Button("Turn iPhone Picture", systemImage: "rotate.right") { settings.phoneQuarterTurns += 1 }
+    }
+}
+
 struct MirrorToggle: View {
     @Bindable var settings: SettingsStore
 
@@ -66,7 +76,7 @@ extension CameraDevice.Kind {
         switch self {
         case .builtIn: "laptopcomputer"
         case .external: "web.camera"
-        case .continuity: "iphone"
+        case .continuity, .phone: "iphone"
         }
     }
 }

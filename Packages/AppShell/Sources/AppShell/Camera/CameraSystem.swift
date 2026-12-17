@@ -16,7 +16,10 @@ struct CameraSystem: Sendable {
     static let real = CameraSystem(
         needsPermission: true,
         available: CameraDevices.available,
-        updates: CameraDevices.updates,
+        updates: {
+            CameraDevices.includePhones()
+            return CameraDevices.updates()
+        },
         makeSource: { CaptureSessionFrameSource(deviceID: $0, resolution: $1) }
     )
 

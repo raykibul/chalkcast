@@ -28,6 +28,8 @@ final class CameraCoordinator: FeatureCoordinator {
     private(set) var isOn = false
     private(set) var status: Status = .off
     private(set) var cameras: [CameraDevice] = []
+    /// Whether the picture comes from the screen of a phone on a USB cable.
+    private(set) var usesPhone = false
     /// Whether the Portrait effect from Control Center is on, which turns the app's own blur off.
     private(set) var isSystemPortraitActive = false
     /// The teacher's own background, also while another one is in use. Nil while it loads and when the file is gone; see
@@ -289,6 +291,7 @@ final class CameraCoordinator: FeatureCoordinator {
         guard !sleepWatcher.isAway, isOn || ((!previews.isEmpty || isFullFrame) && !needsAccess) else {
             opened = nil
             failed = nil
+            usesPhone = false
             if status != .off {
                 await pipeline.stop()
                 isSystemPortraitActive = false
@@ -310,7 +313,13 @@ final class CameraCoordinator: FeatureCoordinator {
             guard !cameras.isEmpty else { throw CameraSourceError.cameraNotFound }
             // A camera that stayed at school should not mean no camera at home.
             isSubstitute = choice.cameraID != nil && !isConnected(choice)
-            try await pipeline.setSource(system.makeSource(isSubstitute ? nil : choice.cameraID, choice.resolution))
+            let wanted = isSubstitute ? nil : choice.cameraID
+            // macOS never picks a phone by itself, not even if there is nothing else.
+            let onlyPhone = cameras.allSatisfy { $0.kind == .phone } ? cameras.first : nil
+            let camera = cameras.first { $0.id == wanted } ?? onlyPhone
+            usesPhone = camera?.kind == .phone
+            applyPhoneFraming()
+            try await pipeline.setSource(system.makeSource(camera?.id ?? wanted, choice.resolution))
             earlyEvent = nil
             try await pipeline.start()
             opened = choice
@@ -410,6 +419,7 @@ final class CameraCoordinator: FeatureCoordinator {
             let color = settings.cameraOutlineColor
             return PersonOutline(style: $0, red: color.red, green: color.green, blue: color.blue)
         }
+        applyPhoneFraming()
         loadOwnPicture()
         pipeline.effect =
             switch settings.backgroundMode {
@@ -419,6 +429,17 @@ final class CameraCoordinator: FeatureCoordinator {
             case .remove: .remove
             case .replace: .replace(replacement)
             }
+    }
+
+    private func applyPhoneFraming() {
+        let resolution: CameraResolution = settings.usesHighQualityCamera ? .hd1080 : .hd720
+        pipeline.phoneFraming =
+            usesPhone ? PhoneFraming(quarterTurns: settings.phoneQuarterTurns, resolution: resolution) : nil
+    }
+
+    /// Whether to offer what only matters for a phone, also while the camera is off.
+    var offersPhoneOptions: Bool {
+        usesPhone || cameras.contains { $0.id == settings.cameraID && $0.kind == .phone }
     }
 
     private var replacement: BackgroundReplacement {

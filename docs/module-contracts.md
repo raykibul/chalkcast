@@ -91,7 +91,8 @@ struct PersonOutline: Sendable, Equatable   // line or glow with a color; Camera
 enum BubbleShape: String { case circle, roundedRect }
 enum BubbleSize: String { case small, medium, large, extraLarge }
 struct BubbleGeometry                       // snap, clamp, resize math; BubbleScreen.reservedBottom stays free at the corners
-enum CameraDevices
+enum CameraDevices                          // includePhones() also lists iPhones on a USB cable (kind .phone)
+struct PhoneFraming                         // turn and 16:9 cut for .phone, set as CameraPipeline.phoneFraming
 enum CameraResolution { case hd720, hd1080 } // high quality = hd1080 + CameraPipeline.maskInterval .everyFrame + hasFineEdges
 protocol CameraFrameSource: Sendable        // real: CaptureSessionFrameSource; tests: SyntheticFrameSource
 final class CameraPipeline                  // source -> mask -> composite -> consumer, off the main thread

@@ -19,7 +19,7 @@ struct SettingsStoreTests {
         "timeLimitMinutes", "lastRegion", "cameraID", "backgroundMode", "blurStrength", "backgroundReplacement",
         "cameraOutline", "cameraOutlineColor",
         "bubbleShape", "bubbleSize", "bubbleCustomHeight", "bubblePlacements", "mirrorsCamera",
-        "usesHighQualityCamera", "libraryFolder",
+        "phoneQuarterTurns", "usesHighQualityCamera", "libraryFolder",
         "showsControlBar", "controlBarPosition", "showsInDock", "librarySort",
         "hasCompletedOnboarding",
     ]
@@ -56,6 +56,7 @@ struct SettingsStoreTests {
         #expect(store.bubbleCustomHeight == nil)
         #expect(store.bubblePlacements.isEmpty)
         #expect(!store.mirrorsCamera)
+        #expect(store.phoneQuarterTurns == 0)
         #expect(!store.usesHighQualityCamera)
         #expect(store.libraryFolder.path(percentEncoded: false).hasSuffix("/Movies/Chalkcast/"))
         #expect(!store.whiteboardIsWindowed)
@@ -129,6 +130,7 @@ struct SettingsStoreTests {
         store.bubbleCustomHeight = 222
         store.bubblePlacements = placements
         store.mirrorsCamera = true
+        store.phoneQuarterTurns = 7
         store.usesHighQualityCamera = true
         store.libraryFolder = URL(filePath: "/Volumes/Disk 1/Lektionen ü", directoryHint: .isDirectory)
         store.librarySort = "title"
@@ -165,6 +167,7 @@ struct SettingsStoreTests {
         #expect(next.bubbleCustomHeight == 222)
         #expect(next.bubblePlacements == placements)
         #expect(next.mirrorsCamera)
+        #expect(next.phoneQuarterTurns == 3)
         #expect(next.usesHighQualityCamera)
         #expect(next.libraryFolder.path(percentEncoded: false) == "/Volumes/Disk 1/Lektionen ü/")
         #expect(next.librarySort == "title")

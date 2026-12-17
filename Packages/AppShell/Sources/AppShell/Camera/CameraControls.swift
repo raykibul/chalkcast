@@ -49,6 +49,7 @@ struct CameraOptions: View {
             if let status = services.camera.statusDescription {
                 Label(status, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
             }
+            if services.camera.offersPhoneOptions { TurnPhoneButton(settings: settings) }
             group("Background") {
                 BackgroundModePicker(settings: settings).filledSegments()
                 switch settings.backgroundMode {

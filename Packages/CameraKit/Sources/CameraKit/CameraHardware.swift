@@ -67,7 +67,8 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
 
         let session = AVCaptureSession()
         let output = AVCaptureVideoDataOutput()
-        let receiver = FrameReceiver(session: session, onFrame: handlers.onFrame)
+        let isPhone = CameraDevices.isPhone(device)
+        let receiver = FrameReceiver(session: session, limitsRate: isPhone, onFrame: handlers.onFrame)
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
         output.setSampleBufferDelegate(receiver, queue: queue)
@@ -79,9 +80,10 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
         }
         session.addInput(input)
         session.addOutput(output)
-        session.sessionPreset = session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
+        // A phone sends its screen as it is; the pipeline cuts it to size.
+        session.sessionPreset = !isPhone && session.canSetSessionPreset(.hd1280x720) ? .hd1280x720 : .high
         session.commitConfiguration()
-        if resolution == .hd1080, session.canSetSessionPreset(.hd1920x1080) {
+        if !isPhone, resolution == .hd1080, session.canSetSessionPreset(.hd1920x1080) {
             let standard = session.sessionPreset
             session.sessionPreset = .hd1920x1080
             // Some webcams only manage a few pictures a second at this size. Smooth is worth more than sharp.
@@ -147,11 +149,14 @@ final class CaptureSessionCamera: CameraHardware, @unchecked Sendable {
 
 private final class FrameReceiver: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     // @unchecked: the session is only asked for its clock, which any thread may do. Weak, because it owns this object.
+    // `limit` is used exclusively on the queue of the output.
     private weak let session: AVCaptureSession?
+    private var limit: FrameRateLimit?
     private let onFrame: @Sendable (CameraFrame) -> Void
 
-    init(session: AVCaptureSession, onFrame: @escaping @Sendable (CameraFrame) -> Void) {
+    init(session: AVCaptureSession, limitsRate: Bool, onFrame: @escaping @Sendable (CameraFrame) -> Void) {
         self.session = session
+        limit = limitsRate ? FrameRateLimit() : nil
         self.onFrame = onFrame
     }
 
@@ -162,6 +167,7 @@ private final class FrameReceiver: NSObject, AVCaptureVideoDataOutputSampleBuffe
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        guard limit?.accepts(time) ?? true else { return }
         onFrame(
             CameraFrame(pixelBuffer: pixelBuffer, time: HostTime.convert(time, from: session?.synchronizationClock))
         )

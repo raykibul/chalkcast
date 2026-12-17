@@ -112,6 +112,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 | C11 | Edge smoothing and light correction | P2 | |
 | C12 | Outline around the person when the background is removed | P1 | Line or glow, in six colors; off by default |
 | C13 | High quality switch: sharper picture, finer edges at hair | P1 | Off by default because it uses more power |
+| C14 | iPhone on a USB cable as camera, without an Apple Account | P1 | Shows the phone's Camera app, see 7.4 |
 
 ### 2.4 Library and review
 
@@ -447,6 +448,7 @@ Vision runs on the Apple Neural Engine on Apple silicon, so it adds little CPU l
 ### 7.4 Camera sources
 
 - `AVCaptureDevice.DiscoverySession` for built-in, external (USB), and Continuity Camera (iPhone).
+- An iPhone on a USB cable without Continuity Camera: its screen is a `.muxed` capture device once `kCMIOHardwarePropertyAllowScreenCaptureDevices` is set. The teacher opens the phone's Camera app; Chalkcast turns the picture as chosen, cuts it to 16:9 around the middle and takes 30 of its 60 pictures per second.
 - macOS system video effects (Portrait, Studio Light, Center Stage) apply on top automatically when the user turns them on in Control Center; the app's own blur should be turned off if system Portrait is on, to avoid double blur.
 
 ---

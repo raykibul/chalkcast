@@ -17,6 +17,14 @@ struct CameraSettingsPane: View {
             Form {
                 Section {
                     CameraPicker(camera: camera, settings: settings)
+                    if camera.offersPhoneOptions {
+                        LabeledContent {
+                            TurnPhoneButton(settings: settings)
+                        } label: {
+                            Text("iPhone")
+                            Text("Unlock it and open its Camera app. Turn the picture until you are upright.")
+                        }
+                    }
                     Toggle(isOn: Bindable(settings).mirrorsCamera) {
                         Text("Mirror picture")
                         Text("Writing you hold up to the camera is then reversed for your students.")

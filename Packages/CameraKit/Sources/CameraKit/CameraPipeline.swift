@@ -125,6 +125,12 @@ public final class CameraPipeline: Sendable {
         set { state.withLock { $0.settings.hasFineEdges = newValue } }
     }
 
+    /// Set while the source is a `CameraDevice` of the kind `.phone`; nil leaves pictures as they come.
+    public var phoneFraming: PhoneFraming? {
+        get { state.withLock { $0.settings.phoneFraming } }
+        set { state.withLock { $0.settings.phoneFraming = newValue } }
+    }
+
     /// Whether the Portrait effect from Control Center is on for the running camera.
     public var isSystemPortraitActive: Bool { state.withLock { $0.systemPortraitIsActive } }
 

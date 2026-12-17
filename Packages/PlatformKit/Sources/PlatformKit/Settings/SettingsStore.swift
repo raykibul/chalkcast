@@ -267,6 +267,12 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.mirrorsCamera, \.mirrorsCamera) }
     }
 
+    /// How far the picture of a phone on a USB cable is turned clockwise, 0 to 3 quarters. Going past 3 starts over.
+    public var phoneQuarterTurns: Int {
+        get { read(SettingKeys.phoneQuarterTurns, \.phoneQuarterTurns) }
+        set { store(newValue, SettingKeys.phoneQuarterTurns, \.phoneQuarterTurns) }
+    }
+
     /// Whether the camera delivers a sharper picture and the background is cut away more finely. Off by default because
     /// it is more work for the Mac.
     public var usesHighQualityCamera: Bool {

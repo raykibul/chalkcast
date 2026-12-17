@@ -372,6 +372,37 @@ final class CameraFixture {
         #expect(hardware.runningCount == 1 && !camera.pipeline.hasFineEdges)
     }
 
+    @Test func aPhoneOnACableIsFramedAndTurned() async throws {
+        let fixture = try CameraFixture()
+        defer { fixture.finish() }
+        let (settings, camera, hardware) = (fixture.settings, fixture.camera, fixture.hardware)
+        let builtIn = CameraDevice(id: "built-in", name: "Built-in", kind: .builtIn)
+        let phone = CameraDevice(id: "phone", name: "iPhone (USB)", kind: .phone)
+        hardware.connect([builtIn, phone])
+        await fixture.show()
+        #expect(!camera.offersPhoneOptions && camera.pipeline.phoneFraming == nil)
+
+        settings.cameraID = "phone"
+        #expect(await eventually { hardware.current?.id == "phone" && camera.status == .running })
+        #expect(camera.offersPhoneOptions)
+        #expect(camera.pipeline.phoneFraming == PhoneFraming(quarterTurns: 0, resolution: .hd720))
+        let count = hardware.state.withLock { $0.opened.count }
+        settings.phoneQuarterTurns += 1
+        #expect(await eventually { camera.pipeline.phoneFraming?.quarterTurns == 1 })
+        #expect(hardware.state.withLock { $0.opened.count } == count, "turning does not interrupt the picture")
+
+        settings.cameraID = nil
+        #expect(await eventually { hardware.current?.id == nil && camera.status == .running })
+        #expect(!camera.offersPhoneOptions && camera.pipeline.phoneFraming == nil)
+
+        // A Mac without a camera of its own uses the phone without being told.
+        camera.turnOff()
+        #expect(await eventually { camera.status == .off })
+        hardware.connect([phone])
+        await fixture.show()
+        #expect(hardware.current?.id == "phone" && camera.pipeline.phoneFraming != nil)
+    }
+
     @Test func theChosenCameraReplacesItsSubstituteWhenItIsConnected() async throws {
         let fixture = try CameraFixture()
         defer { fixture.finish() }
