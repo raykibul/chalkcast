@@ -29,7 +29,7 @@ xcrun notarytool store-credentials chalkcast --apple-id <Apple ID> --team-id <te
 
 ### 3. A public place for downloads
 
-This repository is private, and so are its GitHub releases: neither Sparkle nor teachers could download from it. Use a website, or a second, public repository that only holds releases. The address of the feed is built into every copy of the app, so choose one that can stay, preferably on a domain you own.
+This repository is public, so its GitHub releases can hold the downloads. A website works too. The address of the feed is built into every copy of the app, so choose one that can stay, preferably on a domain you own.
 
 ### 4. Signing key for updates
 
