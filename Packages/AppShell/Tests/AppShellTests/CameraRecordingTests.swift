@@ -129,7 +129,7 @@ import Testing
         #expect(file.duration > 0.4)
         #expect(
             setup.recording.notices.notices.map(\.message) == [
-                "The camera stopped working. Everything up to then was saved."
+                "The camera stopped working. Everything up to then was saved. It is also on the clipboard, ready to paste."
             ]
         )
         await setup.finish()

@@ -85,7 +85,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 | R5 | System audio | P0 | Off by default; Chalkcast's own sounds are excluded |
 | R6 | 3-2-1 countdown | P0 | Skippable; length configurable (0, 3, 5 s) |
 | R7 | Pause / resume | P0 | Produces a single continuous file |
-| R8 | Stop and save | P0 | Saves to the library folder; opens the review window |
+| R8 | Stop and save | P0 | Saves to the library folder; opens the review window; puts the file on the clipboard (setting, on by default), again under its new name after a rename unless something else was copied since |
 | R9 | Cancel / discard | P0 | With confirmation |
 | R10 | Restart (discard and start again) | P1 | |
 | R11 | Show/hide cursor; click highlight rings | P1 | |

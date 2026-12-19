@@ -98,6 +98,7 @@ enum SettingKeys {
         sanitize: { $0.isFileURL ? $0 : SettingsStore.defaultLibraryFolder }
     )
     static let showsControlBar = SettingKey<Bool>.plain("showsControlBar", true)
+    static let copiesNewRecordings = SettingKey<Bool>.plain("copiesNewRecordings", true)
     static let controlBarPosition = SettingKey<WindowPosition?>.json("controlBarPosition", nil) { value in
         value.map {
             WindowPosition(

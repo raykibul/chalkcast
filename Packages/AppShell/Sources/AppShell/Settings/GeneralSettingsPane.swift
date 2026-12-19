@@ -14,7 +14,13 @@ struct GeneralSettingsPane: View {
                 Toggle("Show control bar", isOn: $settings.showsControlBar)
             }
             if services.updates.isAvailable { Section { AutomaticUpdatesToggle(updates: services.updates) } }
-            Section("Recordings") { LibraryFolderRow(services: services) }
+            Section("Recordings") {
+                LibraryFolderRow(services: services)
+                Toggle(isOn: $settings.copiesNewRecordings) {
+                    Text("Copy new recordings to the clipboard")
+                    Text("When a recording is saved, paste it straight into a chat, an email or a folder.")
+                }
+            }
             Section {
                 LabeledContent {
                     CopyDiagnosticsButton()

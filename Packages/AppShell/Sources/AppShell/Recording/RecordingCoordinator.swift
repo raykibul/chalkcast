@@ -905,10 +905,26 @@ final class RecordingCoordinator: FeatureCoordinator {
         switch result {
         case .success(let recording):
             openForReview(recording.url)
+            let isCopied =
+                settings.copiesNewRecordings
+                && (services?.library.copiedFile ?? CopiedFile()).copy(recording.url, to: environment.pasteboard)
             let isDisplayGone =
                 run.target.capture != .camera
                 && !environment.displays().contains { $0.uuid == run.target.display.uuid }
-            if let notice = Self.notice(for: reason, isDisplayGone: isDisplayGone) { notices.post(notice) }
+            if var notice = Self.notice(for: reason, isDisplayGone: isDisplayGone) {
+                if isCopied { notice.message += " It is also on the clipboard, ready to paste." }
+                notices.post(notice)
+            } else if isCopied {
+                notices.post(
+                    RecordingNotice(
+                        id: "finished",
+                        tone: .success,
+                        symbol: "doc.on.clipboard",
+                        title: "Recording copied",
+                        message: "It is on the clipboard, ready to paste in a chat, an email or a folder."
+                    )
+                )
+            }
         case .failure(RecordingError.nothingRecorded):
             notices.post(
                 RecordingNotice(

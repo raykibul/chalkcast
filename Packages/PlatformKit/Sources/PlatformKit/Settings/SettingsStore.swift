@@ -288,6 +288,12 @@ public final class SettingsStore {
         set { store(newValue, SettingKeys.libraryFolder, \.libraryFolder) }
     }
 
+    /// Whether each new recording is put on the clipboard as a file once it is saved, ready to paste.
+    public var copiesNewRecordings: Bool {
+        get { read(SettingKeys.copiesNewRecordings, \.copiesNewRecordings) }
+        set { store(newValue, SettingKeys.copiesNewRecordings, \.copiesNewRecordings) }
+    }
+
     /// Whether the floating control bar is shown.
     public var showsControlBar: Bool {
         get { read(SettingKeys.showsControlBar, \.showsControlBar) }

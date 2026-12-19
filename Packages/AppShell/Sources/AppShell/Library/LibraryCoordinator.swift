@@ -28,6 +28,8 @@ final class LibraryCoordinator: FeatureCoordinator {
     @ObservationIgnored let settings: SettingsStore
     @ObservationIgnored let questions: OpenQuestions
     @ObservationIgnored let thumbnails = ThumbnailLoader()
+    /// A new recording the app put on the clipboard.
+    @ObservationIgnored let copiedFile = CopiedFile()
     @ObservationIgnored private(set) var reviews: [UUID: ReviewController] = [:]
     @ObservationIgnored private(set) var libraryWindow: HostedWindow?
     @ObservationIgnored private let folderSetting: @MainActor () -> URL
@@ -308,7 +310,9 @@ final class LibraryCoordinator: FeatureCoordinator {
         guard let item = item(id), item.title != title, !title.allSatisfy(\.isWhitespace) else { return true }
         do {
             try requireIdle(id)
+            let old = RecordingSummary(item).url
             try await afterOutsideChanges { try store?.rename(item, to: title) }
+            if let new = summary(id)?.url { copiedFile.moved(from: old, to: new) }
             return true
         } catch {
             await prompt.tell(

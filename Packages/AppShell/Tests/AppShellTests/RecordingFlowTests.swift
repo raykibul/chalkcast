@@ -686,6 +686,28 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: crashed.path))
     }
 
+    @Test func aNewRecordingGoesToTheSandboxClipboard() async throws {
+        let setup = try Setup()
+        let count = NSPasteboard.general.changeCount
+        await setup.record()
+        setup.recording.toggle()
+        await setup.wait(for: .notRecording)
+        let file = try #require(setup.recording.lastRecording)
+        let pasteboard = setup.recording.environment.pasteboard
+        let copied = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+        #expect(copied as? [URL] == [file.url])
+        #expect(setup.recording.notices.notices.map(\.title) == ["Recording copied"])
+        #expect(NSPasteboard.general.changeCount == count)
+
+        setup.services.settings.copiesNewRecordings = false
+        pasteboard.clearContents()
+        await setup.record()
+        setup.recording.toggle()
+        await setup.wait(for: .notRecording)
+        #expect(setup.recording.lastRecording?.url != file.url)
+        #expect((pasteboard.readObjects(forClasses: [NSURL.self]) ?? []).isEmpty)
+    }
+
     @Test func screenshotGoesToAFileAndTheSandboxClipboard() async throws {
         let setup = try Setup()
         let count = NSPasteboard.general.changeCount
