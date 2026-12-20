@@ -389,7 +389,7 @@ Bitrates are starting points, to be tuned with real lesson content (slides + han
 
 ### 6.8 Screenshots (P1)
 
-`SCScreenshotManager.captureImage(contentFilter:configuration:)` with the same exclusion filter, saved as PNG and copied to the clipboard.
+`SCScreenshotManager.captureImage(contentFilter:configuration:)` with the same exclusion filter, saved as PNG and copied to the clipboard. Taken from the menu bar menu or the control bar button beside the record button, with the macOS screenshot sound (silent when interface sound effects are off).
 
 ### 6.9 Transcripts and captions (P2)
 

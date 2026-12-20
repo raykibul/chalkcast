@@ -27,6 +27,7 @@ struct RecordingControls: View {
         } icon: {
             Image(systemName: "record.circle.fill").foregroundStyle(.red).font(.system(size: 18))
         }
+        ScreenshotButton(recording: recording)
         ControlBarButton("Choose what to record", hint: recording.targets.summary) {
             recording.picker.show()
         } icon: {
@@ -55,6 +56,7 @@ struct RecordingControls: View {
         } icon: {
             Image(systemName: isPaused ? "play.fill" : "pause.fill")
         }
+        ScreenshotButton(recording: recording)
         RecordingTimer(
             seconds: recording.elapsedSeconds,
             limitMinutes: services.settings.timeLimitMinutes,
@@ -76,6 +78,15 @@ struct RecordingControls: View {
     private func hint(_ action: HotkeyAction) -> String? { services.hotkeys.shortcutDescription(for: action) }
 }
 
+/// Saves a picture of what a recording shows and puts it on the clipboard.
+private struct ScreenshotButton: View {
+    let recording: RecordingCoordinator
+
+    var body: some View {
+        ControlBarButton("Take screenshot", systemImage: "camera.viewfinder") { recording.takeScreenshot() }
+    }
+}
+
 /// The rarely used commands. They have words because an icon for "discard" looks like the one that clears drawings.
 private struct MoreButton: View {
     let services: AppServices
@@ -95,7 +106,6 @@ struct RecordingCommands: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            command("Take Screenshot", "camera.viewfinder") { recording.takeScreenshot() }
             command("Start Over…", "arrow.counterclockwise") { recording.confirmRestart() }
             command("Discard Recording…", "trash") { recording.confirmDiscard() }
         }

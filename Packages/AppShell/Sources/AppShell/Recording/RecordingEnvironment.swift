@@ -2,6 +2,26 @@ import AppKit
 import CaptureKit
 import PlatformKit
 
+/// The sound macOS makes for a screenshot.
+@MainActor
+enum ShutterSound {
+    private static let sound = NSSound(
+        contentsOf: URL(
+            filePath:
+                "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        ),
+        byReference: true
+    )
+
+    /// Silent when "Play user interface sound effects" is off in System Settings, as for the screenshots of macOS.
+    static func play() {
+        let enabled = UserDefaults.standard.object(forKey: "com.apple.sound.uiaudio.enabled") as? Bool ?? true
+        guard enabled, let sound else { return }
+        sound.stop()
+        sound.play()
+    }
+}
+
 struct Microphone: Identifiable, Equatable, Sendable {
     var id: String
     var name: String
@@ -31,6 +51,8 @@ struct RecordingEnvironment {
     var diskCheckInterval = Duration.seconds(30)
     var takePicture: @Sendable (CaptureTarget, [CGWindowID]) async throws -> CGImage
     var pasteboard: NSPasteboard
+    /// The camera shutter sound of a screenshot. Silent in the sandbox and in tests.
+    var playShutter: @MainActor () -> Void = {}
     /// One step of the countdown.
     var countdownBeat = Duration.seconds(1)
     /// Before trying again to tell the capture which windows to show. Grows with every attempt.
@@ -64,7 +86,8 @@ struct RecordingEnvironment {
                 },
                 allowsMicrophone: configuration.usesRealCameraAndMicrophone,
                 takePicture: { try await Screenshotter.capture($0, visibleWindowIDs: $1) },
-                pasteboard: pasteboard
+                pasteboard: pasteboard,
+                playShutter: { if !isSandboxed { ShutterSound.play() } }
             )
         }
         return RecordingEnvironment(
