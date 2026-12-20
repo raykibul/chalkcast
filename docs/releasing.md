@@ -77,3 +77,18 @@ The **Release** workflow does step 3 on a macOS runner, plus the feed entry when
 | `NOTARY_KEY` | an App Store Connect API key (the `.p8` file as text) |
 | `NOTARY_KEY_ID`, `NOTARY_ISSUER` | its key ID and issuer ID |
 | `SPARKLE_PRIVATE_KEY` | the exported update key, optional |
+
+## Homebrew
+
+Until a notarized download exists, `scripts/install.sh` builds the app from source on the user's own Mac, signed to run there only, and puts it in Applications. It needs Xcode, and asks for the permissions again after each update.
+
+Once a release is notarized, Homebrew can install it as a cask from a tap of your own:
+
+1. Make a public repository named `homebrew-tap` under the same account, with a folder `Casks`.
+2. Attach the notarized `Chalkcast-<version>.dmg` to a GitHub release tagged `v<version>` in this repository.
+3. Copy `packaging/homebrew/chalkcast.rb` to `Casks/chalkcast.rb` in the tap, set `version`, and set `sha256` to the output of `shasum -a 256` on the DMG.
+4. Check it with `brew audit --cask --new raykibul/tap/chalkcast` and `brew install --cask raykibul/tap/chalkcast`.
+
+People then install with `brew install --cask raykibul/tap/chalkcast`. Update the version and checksum in the tap with every release. Once the Sparkle feed is on, add `auto_updates true` to the cask, so Homebrew leaves updates to the app.
+
+Don't publish the cask for a build that isn't notarized: macOS would refuse to open it, and Homebrew is phasing out its option to skip that check.
