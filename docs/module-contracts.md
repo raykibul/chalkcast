@@ -119,6 +119,30 @@ enum RecordingFileName                      // "YYYY-MM-DD HH.mm – <title>.mp4
 enum LibraryError: LocalizedError
 ```
 
+## StudioKit
+
+Editing after recording: clips of movies and pictures one after the other, played and saved as a new movie. Times are
+`TimeInterval` seconds; only `StudioRenderer` touches AVFoundation.
+
+```swift
+struct StudioClip: Identifiable, Equatable, Sendable    // .movie(url:title:duration:), .image(url:title:duration:); split(at:), showing(for:), trimmed(from:to:)
+struct StudioTimeline: Equatable, Sendable              // clips, duration, position(at:), split(at:), insert(_:at:), remove(_:), move(_:by:), update(_:)
+@MainActor @Observable final class StudioClipboard     // shared by all studio windows
+@MainActor @Observable final class StudioDocument {    // timeline, selection, playhead, undo and redo of every edit
+    init(timeline: StudioTimeline, clipboard: StudioClipboard)
+    func splitAtPlayhead(); func cutSelection(); func copySelection(); func paste(); func insert(_: [StudioClip])
+    func deleteSelection(); func moveSelection(by: Int); func setDuration(of:to:); func trim(_:from:to:)
+    func undo(); func redo(); var hasUnsavedChanges: Bool; func markSaved(); var revision: Int
+}
+@MainActor final class StudioRenderer {               // pictures become short still movies in its cache folder
+    init(cacheFolder: URL)
+    func preview(_: StudioTimeline) async throws -> StudioRender   // composition + video composition for AVPlayer
+    func save(_: StudioTimeline, to: URL) async throws             // MP4, appears only when complete
+    func removeCache()
+}
+enum StudioError: LocalizedError
+```
+
 ## AppShell
 
 Shared pieces that every feature in `AppShell` uses:
@@ -134,7 +158,8 @@ Shared pieces that every feature in `AppShell` uses:
 - Recordings and screenshots leave out every window of Chalkcast, also menus, tooltips and whatever opens later. Windows that viewers should see have to be listed: call `AppServices.recordedWindows.add(_:)` as soon as the window exists, also while recording. They are the drawing overlay, the whiteboard, the camera bubble and the click rings. A window leaves the list when it closes, so add it again after `close()`.
 - `RecordingCoordinator`: `toggle()`, `stopRecording()`, `isRecording`, `folder` (where recordings go). It calls `LibraryCoordinator.recordingFinished(at:)` with every new file, also recovered ones, but not when the app is quitting.
 - `RecordingCoordinator.recordedArea` is what viewers see, from the start of a recording to its end, and nil for a recording of the camera: the bubble is hidden then, and the whiteboard opens where the pointer is. It is handed to `BubbleWindowController.stay(in:)` and `AnnotationCoordinator.setRecordedArea(_:)`, which keep the bubble inside it and open the whiteboard there. Afterwards `AnnotationCoordinator.putAway()` hides drawings and board without deleting anything.
-- While a review window is open the camera is off: `CameraCoordinator.stepAside()` and `comeBack()`.
+- While a review window is open the camera is off: `CameraCoordinator.stepAside()` and `comeBack()`. The same goes for studio windows.
+- `LibraryCoordinator.openStudio(_:)` opens a studio window with a recording on its timeline; `ReviewController.openStudio()` settles title and trim first. Saving in the studio adds a new recording through `recordingFinished(at:)`; the recordings used stay as they are.
 - The bottom 64 points of a display (`ControlBarController.reservedHeight`) belong to the control bar; the bubble's bottom corners are above them.
 - Never write a shortcut into a text. Use `HotkeyManager.shortcutDescription(for:)`. If macOS uses it as well, `alternativeDescription(for:)` and `useAlternative(for:)` offer another one.
 - With the target `.camera`, `CameraCaptureSource` records `CameraPipeline` frames and `MicrophoneCaptureSource`, both on the Mac's host clock. Whoever needs the whole camera picture calls `CameraCoordinator.beginFullFrame()` and later `endFullFrame(_:)`: the camera runs, the bubble hides, and a removed background is replaced.

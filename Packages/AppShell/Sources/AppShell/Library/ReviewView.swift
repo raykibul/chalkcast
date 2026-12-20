@@ -59,6 +59,9 @@ struct ReviewView: View {
                 .help("Copy the file, to paste it in Finder, Mail or a chat")
                 .disabled(recording.isMissing)
             ShareButton(isEnabled: !recording.isMissing) { await review.filesToShare() }
+            Button("Edit in Studio", systemImage: "film.stack") { Task { await review.openStudio() } }
+                .help("Cut, rearrange and add other videos and pictures, then save a new video")
+                .disabled(!model.canEdit)
             Menu("Export", systemImage: "square.and.arrow.down") {
                 ForEach(ExportPreset.allCases, id: \.self) { preset in
                     Button(preset.title + "…") { Task { _ = await review.export(preset) } }

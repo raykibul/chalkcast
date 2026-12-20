@@ -3,6 +3,7 @@ import CoreMedia
 import LibraryKit
 import Observation
 import PlatformKit
+import StudioKit
 
 /// Library and review windows, and the list of recordings behind them.
 @MainActor
@@ -31,6 +32,10 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// A new recording the app put on the clipboard.
     @ObservationIgnored let copiedFile = CopiedFile()
     @ObservationIgnored private(set) var reviews: [UUID: ReviewController] = [:]
+    /// Studio windows, by the recording each was opened with.
+    @ObservationIgnored private(set) var studios: [UUID: StudioController] = [:]
+    /// Clips cut or copied in one studio window can be pasted in another.
+    @ObservationIgnored let studioClipboard = StudioClipboard()
     @ObservationIgnored private(set) var libraryWindow: HostedWindow?
     @ObservationIgnored private let folderSetting: @MainActor () -> URL
     @ObservationIgnored private var scan: Task<Void, Never>?
@@ -77,6 +82,7 @@ final class LibraryCoordinator: FeatureCoordinator {
     /// Asks about running exports and trims that were chosen but not made.
     func prepareToQuit() async -> Bool {
         for review in Array(reviews.values) where !(await review.mayClose()) { return false }
+        for studio in Array(studios.values) where !(await studio.mayClose()) { return false }
         return true
     }
 
@@ -215,11 +221,40 @@ final class LibraryCoordinator: FeatureCoordinator {
         review.hosted.didClose = { [weak self] in
             self?.reviews[id] = nil
             model.close()
-            if self?.reviews.isEmpty == true { self?.services?.camera.comeBack() }
+            self?.cameraMayComeBack()
         }
         // Not while the next one is starting: its camera would stay off.
         if services.recording.phase == .notRecording { services.camera.stepAside() }
         review.hosted.show()
+    }
+
+    /// Opens a studio window that starts with the whole recording on its timeline, or brings it to the front.
+    func openStudio(_ id: UUID) {
+        if let open = studios[id] { return open.hosted.show() }
+        guard let services, let recording = summary(id), !recording.isMissing else { return }
+        let clip = StudioClip.movie(url: recording.url, title: recording.title, duration: recording.duration)
+        let document = StudioDocument(timeline: StudioTimeline(clips: [clip]), clipboard: studioClipboard)
+        let temporary = configuration.sandboxFolder ?? FileManager.default.temporaryDirectory
+        let model = StudioModel(
+            document: document,
+            cacheFolder: temporary.appending(path: "Studio \(UUID().uuidString)", directoryHint: .isDirectory),
+            // Test runs stay silent.
+            isMuted: configuration.sandboxFolder != nil
+        )
+        let studio = StudioController(model: model, library: self, title: recording.title)
+        studios[id] = studio
+        studio.hosted.didClose = { [weak self] in
+            self?.studios[id] = nil
+            model.close()
+            self?.cameraMayComeBack()
+        }
+        if services.recording.phase == .notRecording { services.camera.stepAside() }
+        studio.hosted.show()
+    }
+
+    /// The camera stays off while a recording is played in a review or studio window.
+    private func cameraMayComeBack() {
+        if reviews.isEmpty, studios.isEmpty { services?.camera.comeBack() }
     }
 
     // MARK: - Actions on recordings

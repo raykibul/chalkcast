@@ -33,7 +33,7 @@ It combines three things that today need two or three separate tools:
 
 - Windows or Linux versions.
 - Cloud hosting, share links, viewer analytics (the "Loom link" part).
-- A full video editor (only trim in v1).
+- A full video editor. v1 has trim, and a studio for cutting and arranging clips (L8).
 - Live streaming or video calls.
 - iPad companion app.
 
@@ -125,6 +125,7 @@ Priority: **P0** = required for v1, **P1** = v1 if time allows, **P2** = later.
 | L5 | Export presets: original, 1080p, 720p "small for messaging" | P1 | |
 | L6 | On-device transcript and captions (SRT/VTT) | P2 | See section 6.9 |
 | L7 | Chapters from transcript | P2 | |
+| L8 | Studio: split, cut, copy, paste and move clips, add other videos and pictures, preview, save as a new recording | P1 | One track; transitions, overlays and a separate camera track come later |
 
 ### 2.5 App shell
 

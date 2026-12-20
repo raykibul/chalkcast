@@ -2,7 +2,7 @@ import AVFoundation
 
 /// What a recording's file is wanted for, worded for questions.
 enum FilePurpose {
-    case sharing, copying, exporting, dragging
+    case sharing, copying, exporting, dragging, editing
 
     var verb: String {
         switch self {
@@ -10,6 +10,7 @@ enum FilePurpose {
         case .copying: "Copy"
         case .exporting: "Export"
         case .dragging: "Drag"
+        case .editing: "Edit"
         }
     }
 
@@ -19,6 +20,7 @@ enum FilePurpose {
         case .copying: "copying"
         case .exporting: "exporting"
         case .dragging: "dragging"
+        case .editing: "editing"
         }
     }
 

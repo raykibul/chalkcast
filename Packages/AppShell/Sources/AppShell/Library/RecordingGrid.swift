@@ -156,6 +156,15 @@ struct RecordingGrid: NSViewRepresentable {
         }
 
         func open() { for id in selected { library.review(id) } }
+
+        func openStudio() {
+            guard let id = selected.first else { return }
+            if let review = library.reviews[id] {
+                Task { await review.openStudio() }
+            } else {
+                library.openStudio(id)
+            }
+        }
         func reveal() { library.revealInFinder(selected) }
 
         func copy() {
@@ -184,6 +193,7 @@ struct RecordingGrid: NSViewRepresentable {
             menu.addItem(ActionItem("Open", symbol: "play.rectangle") { [weak self] in self?.open() })
             if ids.count == 1, !files.isEmpty {
                 menu.addItem(ActionItem("Rename", symbol: "pencil") { [weak self] in self?.editTitle() })
+                menu.addItem(ActionItem("Edit in Studio", symbol: "film.stack") { [weak self] in self?.openStudio() })
             }
             if !files.isEmpty {
                 menu.addItem(.separator())

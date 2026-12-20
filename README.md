@@ -82,6 +82,14 @@ Upload the MP4 to YouTube, Google Classroom, Moodle, Canvas, Teams or Google Dri
 - Library with thumbnails, search and sort; Show in Finder, copy, share via AirDrop, Mail or Messages
 - Export a smaller copy for messaging apps
 
+### Studio: edit after recording
+- Open a recording in the Studio from its review window or the library
+- Timeline with a preview that plays the edit as it is
+- Split at the playhead, cut, copy and paste clips, move them earlier or later, delete, undo and redo
+- Add other videos and pictures at the playhead, with the Add button or by dragging files from Finder
+- Choose how long a picture stays, and which part of a video plays
+- Save the edit as a new recording in the library; the recordings you used stay as they are
+
 ### Made for the Mac
 - Native Swift 6, AppKit, SwiftUI, Metal, ScreenCaptureKit and AVFoundation: fast, quiet and battery friendly
 - Menu bar app with a floating control bar that is hidden from the recording
@@ -193,7 +201,7 @@ Not yet. Chalkcast is a native Mac app for macOS 15 or later.
 
 ## How it is built
 
-Chalkcast is split into Swift packages: `AnnotationKit` and `AnnotationRender` (drawing), `CaptureKit` (ScreenCaptureKit recording), `CameraKit` (camera, Vision segmentation, Core Image effects), `LibraryKit` (recordings library), `PlatformKit` (settings, permissions, shortcuts) and `AppShell` (windows and menus).
+Chalkcast is split into Swift packages: `AnnotationKit` and `AnnotationRender` (drawing), `CaptureKit` (ScreenCaptureKit recording), `CameraKit` (camera, Vision segmentation, Core Image effects), `LibraryKit` (recordings library), `StudioKit` (editing), `PlatformKit` (settings, permissions, shortcuts) and `AppShell` (windows and menus).
 
 - Full specification: [docs/chalkcast-tech-spec.md](docs/chalkcast-tech-spec.md)
 - Module APIs: [docs/module-contracts.md](docs/module-contracts.md)

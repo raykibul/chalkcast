@@ -1,4 +1,4 @@
-PACKAGES := PlatformKit AnnotationKit AnnotationRender CaptureKit CameraKit LibraryKit AppShell
+PACKAGES := PlatformKit AnnotationKit AnnotationRender CaptureKit CameraKit LibraryKit StudioKit AppShell
 CONFIG ?= Debug
 APP := build/Build/Products/$(CONFIG)/Chalkcast.app
 
