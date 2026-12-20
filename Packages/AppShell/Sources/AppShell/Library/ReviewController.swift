@@ -84,6 +84,12 @@ final class ReviewController {
     // MARK: - Actions
 
     func delete() async { await library.delete([model.id], on: window) }
+
+    /// Opens the recording in a studio window, once the title and a chosen trim are settled.
+    func openStudio() async {
+        guard await settle(before: .editing) else { return }
+        library.openStudio(model.id)
+    }
     func openFolder() { library.openFolder() }
 
     func revealInFinder() async {

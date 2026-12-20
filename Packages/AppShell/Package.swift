@@ -12,11 +12,15 @@ let package = Package(
         .package(path: "../CaptureKit"),
         .package(path: "../CameraKit"),
         .package(path: "../LibraryKit"),
+        .package(path: "../StudioKit"),
     ],
     targets: [
         .target(
             name: "AppShell",
-            dependencies: ["PlatformKit", "AnnotationKit", "AnnotationRender", "CaptureKit", "CameraKit", "LibraryKit"]
+            dependencies: [
+                "PlatformKit", "AnnotationKit", "AnnotationRender", "CaptureKit", "CameraKit", "LibraryKit",
+                "StudioKit",
+            ]
         ),
         .testTarget(name: "AppShellTests", dependencies: ["AppShell"]),
     ],
