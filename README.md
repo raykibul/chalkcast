@@ -15,6 +15,7 @@
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/Apple%20silicon%20%26%20Intel-universal-blue" alt="Universal app for Apple silicon and Intel">
   <img src="https://img.shields.io/badge/price-free-brightgreen" alt="Free">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL 3.0"></a>
 </p>
 
 <p align="center">
@@ -197,6 +198,10 @@ Chalkcast is split into Swift packages: `AnnotationKit` and `AnnotationRender` (
 - Full specification: [docs/chalkcast-tech-spec.md](docs/chalkcast-tech-spec.md)
 - Module APIs: [docs/module-contracts.md](docs/module-contracts.md)
 - Third-party code: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+## License
+
+Chalkcast is free software under the [GNU General Public License, version 3](LICENSE). You may use, study, share and change it. If you share a changed version, it has to be under the same license, with its source. Third-party code keeps its own licenses, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 
