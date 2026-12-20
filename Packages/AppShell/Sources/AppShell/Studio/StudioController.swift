@@ -73,7 +73,8 @@ final class StudioController {
 
     /// A clip for a video or picture file. Nil if it is neither, or can't be read.
     static func clip(for file: URL) async -> StudioClip? {
-        let type = (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+        let type =
+            (try? file.resourceValues(forKeys: [.contentTypeKey]))?.contentType
             ?? UTType(filenameExtension: file.pathExtension)
         guard let type else { return nil }
         let title = RecordingFileName.title(of: file.lastPathComponent)

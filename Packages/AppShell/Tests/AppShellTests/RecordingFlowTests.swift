@@ -21,6 +21,7 @@ import Testing
         var source: (any CaptureSource)?
         var displays = [display("main", x: 0)]
         var script = SyntheticCaptureSource.Script()
+        private(set) var shutters = 0
 
         init(allowed: Bool = true) throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -46,6 +47,7 @@ import Testing
             }
             let space = Space()
             environment.freeBytes = { _ in space.free.withLock { $0 } }
+            environment.playShutter = { setup?.shutters += 1 }
             self.space = space
             recording = RecordingCoordinator(services: services, environment: environment)
             // The review window must not open here.
@@ -712,9 +714,16 @@ import Testing
         let setup = try Setup()
         let count = NSPasteboard.general.changeCount
         let url = try #require(await setup.recording.captureScreenshot())
+        #expect(setup.shutters == 1)
         #expect(url.pathExtension == "png" && FileManager.default.fileExists(atPath: url.path))
         #expect(setup.recording.environment.pasteboard.data(forType: .png) != nil)
         #expect(NSPasteboard.general.changeCount == count)
+    }
+
+    @Test func noShutterSoundWithoutAScreenshot() async throws {
+        let setup = try Setup(allowed: false)
+        #expect(await setup.recording.captureScreenshot() == nil)
+        #expect(setup.shutters == 0)
     }
 }
 

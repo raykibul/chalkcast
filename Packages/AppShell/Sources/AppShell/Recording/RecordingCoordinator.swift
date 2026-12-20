@@ -1137,6 +1137,7 @@ final class RecordingCoordinator: FeatureCoordinator {
             // The camera has no screenshots. Whoever asks for one wants the screen.
             let capture = target.capture == .camera ? .display(target.display.id) : target.capture
             let image = try await environment.takePicture(capture, Array(recordedWindows.windowIDs))
+            environment.playShutter()
             let folder = folder.appending(path: "Screenshots", directoryHint: .isDirectory)
             let url = try await Task.detached { try Screenshotter.save(image, to: folder) }.value
             try Screenshotter.copy(image, to: environment.pasteboard)
